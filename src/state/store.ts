@@ -1,71 +1,47 @@
 import { useSyncExternalStore } from 'react';
-import type { Camera, Doc, Light, LightType, SceneSettings, UIState } from './types';
-import { DEFAULT_FSTOP_INDEX } from '../util/camera';
+import type { Camera, Doc, Light, LightRole, SceneSettings, UIState } from './types';
+import { DEFAULT_FSTOP_INDEX, DEFAULT_SHUTTER_INDEX } from '../util/camera';
 
 export const defaultCamera = (): Camera => ({
-  ev: 0,
+  shutterStops: 0,
   fstopIndex: DEFAULT_FSTOP_INDEX,
-  baseFstopIndex: DEFAULT_FSTOP_INDEX,
-  focalLength: 50,
-  focusDistance: 3,
   iso: 100,
+  shotShutterIndex: DEFAULT_SHUTTER_INDEX,
+  baseFstopIndex: DEFAULT_FSTOP_INDEX,
+  shotIso: 100,
+  focalLength: 50,
+  focusDistance: 2,
   grain: true,
-  grainAmount: 1,
   dof: true,
   sourceAllInFocus: false,
   nearDistance: 1,
-  farDistance: 30,
-  aperturePriority: false,
-  blurScale: 1,
+  farDistance: 15,
 });
 
 export const defaultScene = (): SceneSettings => ({
   ambient: 1,
-  shadingRemoval: 0,
+  subject: { u: 0.5, v: 0.45 },
+  shadows: true,
+  shadowThickness: 0.25,
   relief: 0.25,
   normalSmoothing: 1.5,
-  roughness: 0.45,
-  specular: true,
-  shadows: true,
-  shadowSoftness: 1,
-  shadowThickness: 0.3,
+  detail: 0.5,
   toneCurve: 'filmic',
-  strength: 1,
 });
 
 let idCounter = 0;
-const newId = () => `L${Date.now().toString(36)}${(idCounter++).toString(36)}`;
+export const newId = () => `L${Date.now().toString(36)}${(idCounter++).toString(36)}`;
 
-export function makeLight(type: LightType, index: number, at?: { x: number; y: number }): Light {
-  const presets: Record<LightType, Partial<Light>> = {
-    point: { intensity: 1.2, height: 0.35, falloff: 0.5, kelvin: 4500 },
-    spot: { intensity: 2, height: 0.5, falloff: 0.3, kelvin: 5600 },
-    directional: { intensity: 0.8, height: 0.6, falloff: 0, kelvin: 6500 },
-  };
-  const x = at?.x ?? 0.3 + 0.12 * (index % 4);
-  const y = at?.y ?? 0.35;
-  return {
-    id: newId(),
-    name: `${type[0].toUpperCase()}${type.slice(1)} ${index + 1}`,
-    type,
-    enabled: true,
-    x,
-    y,
-    height: 0.35,
-    colorMode: 'kelvin',
-    kelvin: 5000,
-    rgb: '#ffd9a0',
-    intensity: 1,
-    falloff: 0.5,
-    size: 0.2,
-    specular: 1,
-    castShadows: true,
-    targetX: x + 0.1,
-    targetY: y + 0.25,
-    coneAngle: 30,
-    coneSoftness: 0.4,
-    ...presets[type],
-  };
+/** Classic three-point presets. Key 45° to one side and up; fill opposite, lower and ~2 stops weaker; back behind. */
+export const PRESETS: Record<LightRole, Omit<Light, 'id' | 'enabled'>> = {
+  key: { name: 'Key', role: 'key', angle: -45, height: 35, distance: 1.5, intensity: 2.2, softness: 0.5, kelvin: 5600 },
+  fill: { name: 'Fill', role: 'fill', angle: 50, height: 10, distance: 2, intensity: 1, softness: 0.85, kelvin: 5600 },
+  back: { name: 'Back', role: 'back', angle: 155, height: 40, distance: 1.5, intensity: 3, softness: 0.2, kelvin: 5600 },
+  extra: { name: 'Light', role: 'extra', angle: 0, height: 20, distance: 2, intensity: 1.5, softness: 0.5, kelvin: 5600 },
+};
+
+export function makeLight(role: LightRole): Light {
+  return { id: newId(), enabled: true, ...PRESETS[role] };
 }
 
 export const defaultDoc = (): Doc => ({ lights: [], camera: defaultCamera(), scene: defaultScene() });
@@ -78,7 +54,6 @@ const defaultUI = (): UIState => ({
   image: null,
   depth: { state: 'none', message: '' },
   toast: null,
-  renderMs: 0,
   busy: null,
 });
 

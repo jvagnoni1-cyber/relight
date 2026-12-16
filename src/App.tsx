@@ -2,8 +2,9 @@ import { useEffect } from 'react';
 import { store, useStore } from './state/store';
 import { Viewport } from './ui/Viewport';
 import { Toolbar } from './ui/Toolbar';
-import { LightsPanel, deleteLight, duplicateLight } from './ui/LightsPanel';
-import { CameraPanel, ScenePanel } from './ui/CameraPanel';
+import { LightsPanel, SceneControls, deleteLight, duplicateLight } from './ui/LightsPanel';
+import { AdvancedPanel, CameraPanel } from './ui/CameraPanel';
+import { Section } from './ui/controls';
 import { openImageFile } from './engine';
 
 export function App() {
@@ -59,8 +60,8 @@ export function App() {
           <Viewport />
           {ui.image && (
             <div className="statusbar">
-              <span className="warn" title="Monocular photos cannot be split into reflectance and shading reliably.">
-                ⚠ No intrinsic decomposition: the photo is used as albedo, so shadows and highlights baked into it stay visible.
+              <span className="warn" title="A single photo cannot be split into surface colour and lighting, so the photo itself is used as the surface colour.">
+                ⚠ Shadows already in the photo stay; new light adds to them.
               </span>
               <span className={'depth ' + d.state}>
                 {d.state === 'loading-model' && d.progress !== undefined
@@ -75,13 +76,13 @@ export function App() {
           {ui.toast && <div className="toast">{ui.toast}</div>}
         </div>
         <aside className="sidebar">
+          <Section title="Existing light">
+            <SceneControls />
+          </Section>
           <LightsPanel />
           <CameraPanel />
-          <ScenePanel />
-          <p className="hint footer">
-            Click photo: focus · Double-click: add light · Drag light: move · Alt/Shift-drag or wheel: height · B: before/after ·
-            Ctrl+Z / Ctrl+Shift+Z: undo/redo · Ctrl+D: duplicate · Del: delete light
-          </p>
+          <AdvancedPanel />
+          <p className="hint footer">B: before/after · Ctrl+Z / Ctrl+Shift+Z: undo/redo · Del: delete selected light</p>
         </aside>
       </div>
     </div>

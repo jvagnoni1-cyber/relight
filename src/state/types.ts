@@ -1,64 +1,51 @@
-export type LightType = 'point' | 'spot' | 'directional';
+export type LightRole = 'key' | 'fill' | 'back' | 'extra';
 export type ToneCurve = 'filmic' | 'reinhard' | 'linear';
-export type ViewMode = 'final' | 'depth' | 'normals' | 'albedo' | 'shading' | 'focus';
+export type ViewMode = 'final' | 'depth' | 'normals' | 'shading' | 'focus';
 
+/**
+ * One kind of light: a soft photographic light placed around the subject, as on a lighting diagram.
+ * angle: degrees around the subject seen from above. 0 = beside the camera, +90 = right of frame,
+ * -90 = left of frame, ±180 = directly behind the subject.
+ */
 export interface Light {
   id: string;
   name: string;
-  type: LightType;
+  role: LightRole;
   enabled: boolean;
-  /** Position in image coordinates: 0..1 spans the photo (may go outside). y grows downward. */
-  x: number;
-  y: number;
-  /** Height above the background plane, in image widths. */
-  height: number;
-  colorMode: 'kelvin' | 'rgb';
+  angle: number; // degrees, -180..180
+  height: number; // elevation in degrees above the subject, -30..80
+  distance: number; // metres from the subject
+  intensity: number; // power; illumination at the subject = intensity / distance²
+  softness: number; // 0 = bare bulb, 1 = large softbox
   kelvin: number;
-  rgb: string; // #rrggbb, sRGB
-  intensity: number;
-  /** 0 = no falloff (constant), 1 = strong inverse-square falloff. */
-  falloff: number;
-  /** Emitter radius as a fraction of 0.15 image widths; softens terminator, shadows and specular. */
-  size: number;
-  /** Per-light specular multiplier. */
-  specular: number;
-  castShadows: boolean;
-  // spot only
-  targetX: number;
-  targetY: number;
-  coneAngle: number; // half angle, degrees
-  coneSoftness: number; // 0..1
 }
 
 export interface Camera {
-  ev: number; // exposure compensation in stops, -5..+5
+  shutterStops: number; // stops of shutter time relative to the photo as shot (+1 = twice as long)
   fstopIndex: number; // index into FSTOPS
-  baseFstopIndex: number; // aperture the photo is assumed to be shot at (brightness + DoF reference)
+  iso: number;
+  // the photo as shot (the reference that reproduces it exactly)
+  shotShutterIndex: number; // index into SHUTTERS
+  baseFstopIndex: number;
+  shotIso: number;
   focalLength: number; // mm, full-frame equivalent
   focusDistance: number; // metres
-  iso: number;
   grain: boolean;
-  grainAmount: number;
   dof: boolean;
-  sourceAllInFocus: boolean; // if true the photo has no DoF of its own and blur is not referenced to the base aperture
-  nearDistance: number; // metres: distance of the nearest depth value
-  farDistance: number; // metres: distance of the farthest depth value
-  aperturePriority: boolean; // auto-compensate brightness when aperture changes
-  blurScale: number; // artistic multiplier on CoC
+  sourceAllInFocus: boolean;
+  nearDistance: number; // metres, nearest thing in the photo
+  farDistance: number; // metres, farthest thing in the photo
 }
 
 export interface SceneSettings {
-  ambient: number; // how much of the original light is kept (1 = photo as shot)
-  shadingRemoval: number; // crude low-frequency shading flattening for the albedo proxy
-  relief: number; // depth-to-height scale, image widths
-  normalSmoothing: number; // mip level for normal derivatives
-  roughness: number;
-  specular: boolean;
+  ambient: number; // existing light kept (1 = as shot)
+  subject: { u: number; v: number }; // point the lights are arranged around (also the focus point)
   shadows: boolean;
-  shadowSoftness: number; // global multiplier on light size for shadows
-  shadowThickness: number; // assumed occluder thickness, as a fraction of relief
+  shadowThickness: number; // how deep objects are assumed to be, as a fraction of subject distance
+  relief: number; // shape strength for normals
+  normalSmoothing: number;
+  detail: number; // fine surface detail from the photo's texture
   toneCurve: ToneCurve;
-  strength: number; // 0..1 blend of relit result with original
 }
 
 export interface Doc {
@@ -69,7 +56,7 @@ export interface Doc {
 
 export interface ImageInfo {
   name: string;
-  hash: string; // sha-256 hex of the file bytes
+  hash: string;
   width: number;
   height: number;
 }
@@ -77,7 +64,7 @@ export interface ImageInfo {
 export interface DepthStatus {
   state: 'none' | 'loading-model' | 'running' | 'ready' | 'fallback' | 'error';
   message: string;
-  progress?: number; // 0..1 for downloads
+  progress?: number;
   source?: 'model' | 'cache' | 'fallback' | 'file';
 }
 
@@ -89,17 +76,16 @@ export interface UIState {
   image: ImageInfo | null;
   depth: DepthStatus;
   toast: string | null;
-  renderMs: number;
   busy: string | null;
 }
 
 export interface ProjectFile {
   app: 'relight';
-  version: 1;
+  version: 2;
   image: ImageInfo;
   lights: Light[];
   camera: Camera;
   scene: SceneSettings;
 }
 
-export const MAX_LIGHTS = 8;
+export const MAX_LIGHTS = 6;

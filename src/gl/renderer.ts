@@ -13,13 +13,13 @@ import {
 import * as S from './shaders';
 import type { Doc, Light, UIState, ViewMode } from '../state/types';
 import { exposure, fstop } from '../util/camera';
-import { lightLinearColor } from '../util/color';
+import { kelvinLinear } from '../util/color';
 
 export const PREVIEW_WIDTH = 1500;
 type Quality = 'draft' | 'preview' | 'export';
 
 const QUALITY = {
-  draft: { shadowSteps: 14, dofSamples: 48 },
+  draft: { shadowSteps: 20, dofSamples: 64 },
   preview: { shadowSteps: 40, dofSamples: 160 },
   export: { shadowSteps: 96, dofSamples: 320 },
 } as const;
@@ -39,7 +39,7 @@ interface RenderSet {
   keys: { photo?: string; depth?: string; light?: string; coc?: string; dof?: string };
 }
 
-const VIEW_CODES: Record<ViewMode, number> = { final: 0, depth: 1, normals: 2, albedo: 3, shading: 4, focus: 5 };
+const VIEW_CODES: Record<ViewMode, number> = { final: 0, depth: 1, normals: 2, shading: 4, focus: 5 };
 const CURVE_CODES = { linear: 0, reinhard: 1, filmic: 2 } as const;
 
 /** Largest blur radius (px at the given width) the camera settings can produce; used to size the gather. */
@@ -56,7 +56,7 @@ export function maxCocPx(doc: Doc, width: number): number {
   const n = fstop(c.fstopIndex);
   const n0 = fstop(c.baseFstopIndex);
   const k = c.sourceAllInFocus ? 1 / n : Math.sqrt(Math.max(1 / (n * n) - 1 / (n0 * n0), 0));
-  return Math.min(geo * k * (width / 36) * c.blurScale, cocCap(width));
+  return Math.min(geo * k * (width / 36), cocCap(width));
 }
 const cocCap = (width: number) => width * 0.04;
 
@@ -254,7 +254,7 @@ export class Renderer {
     }
     let set = this.sets[quality];
     if (!set) {
-      const s = quality === 'draft' ? 0.5 : 1;
+      const s = quality === 'draft' ? 0.7 : 1;
       set = this.sets[quality] = this.createSet(Math.max(1, Math.round(pw * s)), Math.max(1, Math.round(ph * s)), quality);
     }
     this.runPipeline(set, this.doc, this.ui);
@@ -329,39 +329,35 @@ export class Renderer {
     }
 
     // 3. lighting
-    const aspect = set.h / set.w;
-    const lights = packLights(doc.lights, aspect);
+    const cam = doc.camera;
+    const lights = packLights(doc.lights);
     const sc = doc.scene;
-    const lightView = view === 'normals' || view === 'albedo' || view === 'shading' ? view : 'final';
-    const kLight = `${kDepth}|${JSON.stringify([lights.key, sc.ambient, sc.shadingRemoval, sc.relief, sc.normalSmoothing, sc.roughness, sc.specular, sc.shadows, sc.shadowSoftness, sc.shadowThickness, sc.toneCurve, lightView])}`;
+    const lightView = view === 'normals' || view === 'shading' ? view : 'final';
+    const kLight = `${kDepth}|${JSON.stringify([lights.key, sc, cam.nearDistance, cam.farDistance, cam.focalLength, lightView])}`;
     if (set.keys.light !== kLight) {
-      const maxLod = set.lit.levels - 1;
       this.p.light
         .use()
         .tex('uPhoto', set.photo.tex)
         .tex('uDepth', set.depth.tex)
         .f('uRes', [set.w, set.h])
-        .f('uAspect', aspect)
+        .f('uAspect', set.h / set.w)
         .f('uRelief', sc.relief)
         // smoothing is specified at preview resolution; keep it the same physical size at other resolutions
         .f('uNormalLod', Math.max(0, sc.normalSmoothing + Math.log2(set.w / PREVIEW_WIDTH)))
+        .f('uDetail', sc.detail * (PREVIEW_WIDTH / set.w))
         .f('uAmbient', sc.ambient)
-        .f('uShadingRemoval', sc.shadingRemoval)
-        .f('uFlatLod', Math.max(0, maxLod - 4))
-        .f('uMaxLod', maxLod)
-        .f('uRoughness', sc.roughness)
-        .f('uSpecAmt', sc.specular ? 1 : 0)
-        .f('uShadowSoft', sc.shadowSoftness)
-        .f('uThickness', sc.shadowThickness)
+        .f('uNear', cam.nearDistance)
+        .f('uFar', cam.farDistance)
+        .f('uK', 36 / cam.focalLength)
+        .f('uSubject', [sc.subject.u, sc.subject.v])
+        .f('uThick', sc.shadowThickness)
         .i('uCurve', CURVE_CODES[sc.toneCurve])
         .i('uNumLights', lights.count)
         .i('uShadowSteps', q.shadowSteps)
         .i('uShadows', sc.shadows ? 1 : 0)
         .i('uView', VIEW_CODES[lightView])
-        .f('uLPos', lights.pos)
-        .f('uLCol', lights.col)
-        .f('uLDir', lights.dir)
-        .f('uLPar', lights.par);
+        .f('uLRel', lights.rel)
+        .f('uLCol', lights.col);
       drawTo(gl, set.lit);
       gl.bindTexture(gl.TEXTURE_2D, set.lit.tex);
       gl.generateMipmap(gl.TEXTURE_2D);
@@ -369,10 +365,9 @@ export class Renderer {
     }
 
     // 4. circle of confusion + tile max
-    const cam = doc.camera;
     const maxCoc = maxCocPx(doc, set.w);
     const needCoc = (cam.dof && maxCoc >= 0.5) || view === 'focus';
-    const kCoc = `${kDepth}|${JSON.stringify([cam.focalLength, cam.focusDistance, cam.fstopIndex, cam.baseFstopIndex, cam.sourceAllInFocus, cam.nearDistance, cam.farDistance, cam.blurScale])}`;
+    const kCoc = `${kDepth}|${JSON.stringify([cam.focalLength, cam.focusDistance, cam.fstopIndex, cam.baseFstopIndex, cam.sourceAllInFocus, cam.nearDistance, cam.farDistance])}`;
     if (needCoc && set.keys.coc !== kCoc) {
       this.p.coc
         .use()
@@ -386,7 +381,7 @@ export class Renderer {
         .f('uPxPerMM', set.w / 36)
         .f('uMaxCoc', cocCap(set.w))
         .f('uAllFocus', cam.sourceAllInFocus ? 1 : 0)
-        .f('uBlurScale', cam.blurScale);
+        .f('uBlurScale', 1);
       drawTo(gl, set.coc);
       // tiles: sized so the dilation radius stays small
       const tileSize = Math.min(64, Math.max(16, Math.ceil(cocCap(set.w) / 12)));
@@ -436,9 +431,9 @@ export class Renderer {
       .tex('uDepth', set.depth.tex)
       .tex('uCoc', set.coc.tex)
       .f('uExposure', exp.multiplier)
-      .f('uStrength', doc.scene.strength)
-      .f('uGrain', cam.grain ? cam.grainAmount : 0)
-      .f('uIsoGain', cam.iso / 100)
+      .f('uStrength', 1)
+      .f('uGrain', cam.grain ? 1 : 0)
+      .f('uIsoGain', cam.iso / cam.shotIso)
       .f('uMaxCoc', cocCap(set.w))
       .f('uFlipY', target ? 0 : 1)
       .f('uDither', 1)
@@ -510,42 +505,25 @@ export class Renderer {
 
 // ------------------------------------------------------------------ light packing
 
-export function lightWorld(l: Light, aspect: number): [number, number, number] {
-  return [l.x, l.y * aspect, l.height];
+/** Light position relative to the subject in camera space (x right, y down, z away from camera), metres. */
+export function lightOffset(l: Light): [number, number, number] {
+  const az = (l.angle * Math.PI) / 180;
+  const el = (l.height * Math.PI) / 180;
+  return [l.distance * Math.cos(el) * Math.sin(az), -l.distance * Math.sin(el), -l.distance * Math.cos(el) * Math.cos(az)];
 }
 
-function norm(v: number[]): [number, number, number] {
-  const n = Math.hypot(v[0], v[1], v[2]) || 1;
-  return [v[0] / n, v[1] / n, v[2] / n];
-}
+/** Emitter radius in metres for a softness of 0..1 (bare bulb .. ~1.2 m softbox). */
+export const emitterRadius = (softness: number) => 0.02 + 0.6 * softness * softness;
 
-export function packLights(all: Light[], aspect: number) {
+export function packLights(all: Light[]) {
   const on = all.filter((l) => l.enabled && l.intensity > 0).slice(0, S.MAX_LIGHTS_GLSL);
   const n = S.MAX_LIGHTS_GLSL;
-  const pos = new Float32Array(n * 4);
+  const rel = new Float32Array(n * 4);
   const col = new Float32Array(n * 4);
-  const dir = new Float32Array(n * 4);
-  const par = new Float32Array(n * 4);
   on.forEach((l, i) => {
-    const P = lightWorld(l, aspect);
-    const type = l.type === 'point' ? 0 : l.type === 'spot' ? 1 : 2;
-    pos.set([P[0], P[1], P[2], type], i * 4);
-    const c = lightLinearColor(l.colorMode, l.kelvin, l.rgb);
-    col.set([c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, type === 2 ? 0 : l.falloff * 4], i * 4);
-    let cosInner = 1;
-    if (type === 2) {
-      const d = norm([P[0] - 0.5, P[1] - 0.5 * aspect, P[2]]);
-      dir.set([d[0], d[1], d[2], 0], i * 4);
-    } else if (type === 1) {
-      const d = norm([l.targetX - P[0], l.targetY * aspect - P[1], 0 - P[2]]);
-      const outer = (l.coneAngle * Math.PI) / 180;
-      const inner = outer * (1 - 0.95 * l.coneSoftness);
-      cosInner = Math.cos(inner);
-      dir.set([d[0], d[1], d[2], Math.cos(outer)], i * 4);
-    }
-    const radius = type === 2 ? l.size * 0.25 : l.size * 0.15;
-    par.set([radius, cosInner, l.specular, l.castShadows ? 1 : 0], i * 4);
+    rel.set([...lightOffset(l), emitterRadius(l.softness)], i * 4);
+    const c = kelvinLinear(l.kelvin);
+    col.set([c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], i * 4);
   });
-  const key = JSON.stringify([on.length, Array.from(pos), Array.from(col), Array.from(dir), Array.from(par)]);
-  return { count: on.length, pos, col, dir, par, key };
+  return { count: on.length, rel, col, key: JSON.stringify([on.length, Array.from(rel), Array.from(col)]) };
 }

@@ -65,22 +65,16 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 .dim { color: var(--dim); }
 
 /* gizmos */
-.gizmo .handle { stroke: #000; stroke-width: 1.5; cursor: grab; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8)); }
-.gizmo.sel .handle { stroke: #fff; stroke-width: 3; }
-.gizmo.off { opacity: 0.4; }
-.gizmo .stem { stroke: rgba(255, 255, 255, 0.7); stroke-dasharray: 3 3; pointer-events: none; }
-.gizmo .hhandle { fill: #ddd; stroke: #000; cursor: ns-resize; }
-.gizmo.sel .hhandle { fill: #fff; stroke: var(--accent); stroke-width: 2; }
-.gizmo .glyph { fill: #000; pointer-events: none; }
-.gizmo .glyph.stroke { fill: none; stroke: #000; stroke-width: 2; }
-.gizmo .label { fill: #fff; font-size: 11px; paint-order: stroke; stroke: rgba(0, 0, 0, 0.8); stroke-width: 3px; pointer-events: none; }
-.gizmo:not(.sel) .label { opacity: 0.75; }
-.gizmo .aim { stroke: rgba(255, 255, 255, 0.6); stroke-dasharray: 5 4; pointer-events: none; }
-.gizmo .cone { fill: rgba(255, 255, 255, 0.06); stroke: rgba(255, 255, 255, 0.35); stroke-dasharray: 2 4; pointer-events: none; }
-.gizmo .target { cursor: move; }
-.gizmo .target .hit { fill: rgba(0, 0, 0, 0.35); stroke: #fff; }
-.gizmo .target path { stroke: #fff; stroke-width: 2; }
-.gizmo .arrow line, .gizmo .arrow path { stroke: #fff; stroke-width: 2; fill: none; pointer-events: none; filter: drop-shadow(0 0 2px #000); }
+.marker { cursor: pointer; }
+.marker line { stroke: rgba(255, 255, 255, 0.75); stroke-width: 1.5; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
+.marker line.behind { stroke-dasharray: 4 4; }
+.marker circle { stroke: #000; stroke-width: 1.5; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.8)); }
+.marker.sel circle { stroke: #fff; stroke-width: 3; }
+.marker.off { opacity: 0.35; }
+.marker text { fill: #fff; font-size: 11px; text-anchor: middle; paint-order: stroke; stroke: rgba(0, 0, 0, 0.85); stroke-width: 3px; pointer-events: none; }
+.subject-mark { pointer-events: none; }
+.subject-mark circle, .subject-mark path { fill: none; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 0 2px #000); }
+.overlay { cursor: crosshair; }
 .overlay .badge { fill: #fff; font-weight: 700; font-size: 12px; paint-order: stroke; stroke: #000; stroke-width: 3px; }
 
 /* sidebar */
@@ -131,3 +125,31 @@ select { background: var(--panel2); border: 1px solid var(--line); border-radius
 details { border-top: 1px dashed var(--line); padding-top: 6px; }
 details summary { cursor: pointer; color: #c3c7cd; margin-bottom: 6px; }
 details > *:not(summary) { margin-bottom: 8px; }
+
+/* lighting diagram */
+.diagram { width: 100%; height: auto; background: #15171a; border: 1px solid var(--line); border-radius: 8px; user-select: none; touch-action: none; }
+.diagram .ring { fill: none; stroke: #2c3036; }
+.diagram .ring-label { fill: #5d636b; font-size: 9px; }
+.diagram .axis { stroke: #2c3036; stroke-dasharray: 2 4; }
+.diagram .dlabel { fill: var(--dim); font-size: 10px; text-anchor: middle; }
+.diagram .camera-icon { fill: #3a3f46; stroke: #8d939c; }
+.diagram .subject { fill: #4a5058; stroke: #c3c7cd; }
+.diagram .beam { stroke: rgba(255, 255, 255, 0.25); stroke-width: 1.5; }
+.diagram .plan-light { cursor: grab; }
+.diagram .plan-light circle { stroke: #000; stroke-width: 1.5; }
+.diagram .plan-light.sel circle { stroke: #fff; stroke-width: 2.5; }
+.diagram .plan-light.off { opacity: 0.35; }
+.diagram .plan-name { fill: #fff; font-size: 10px; text-anchor: middle; paint-order: stroke; stroke: #000; stroke-width: 3px; pointer-events: none; }
+.ratio { font-size: 12px; color: var(--dim); }
+.ratio b { color: var(--text); font-weight: 600; }
+.editor-title { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.editor-title input { width: 80px; font-weight: 600; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; }
+.editor-title .dim { font-size: 12px; }
+.light-list .x { margin-left: auto; padding: 0 6px; border: none; background: none; color: var(--dim); font-size: 15px; }
+.light-list .x:hover { color: #f88; }
+.meter { position: relative; height: 8px; background: #2a2e34; border-radius: 4px; margin: 4px 8px 14px; }
+.meter .tick { position: absolute; top: 10px; transform: translateX(-50%); font-size: 9px; color: var(--dim); }
+.meter .needle { position: absolute; top: -3px; width: 3px; height: 14px; margin-left: -1.5px; background: var(--accent); border-radius: 2px; }
+details.adv { border-top: 1px solid var(--line); }
+details.adv summary { cursor: pointer; padding: 6px 0; color: #c3c7cd; }
+.diagram .plan-light circle.hit, .diagram .plan-light.sel circle.hit { fill: transparent; stroke: none; }

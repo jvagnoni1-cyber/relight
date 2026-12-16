@@ -6,54 +6,40 @@ const LABELS = [
 export const FSTOPS = LABELS.map((label, i) => ({ label, value: Math.pow(Math.SQRT2, (i + 3) / 3) }));
 export const FULL_STOP_INDICES = FSTOPS.map((_, i) => i).filter((i) => i % 3 === 0);
 export const DEFAULT_FSTOP_INDEX = 6; // f/2.8
+export const fstop = (i: number) => FSTOPS[clampIdx(i, FSTOPS.length)].value;
+export const fstopLabel = (i: number) => 'f/' + FSTOPS[clampIdx(i, FSTOPS.length)].label;
+const clampIdx = (i: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(i)));
 
-export const fstop = (i: number) => FSTOPS[Math.max(0, Math.min(FSTOPS.length - 1, Math.round(i)))].value;
-export const fstopLabel = (i: number) => 'f/' + FSTOPS[Math.max(0, Math.min(FSTOPS.length - 1, Math.round(i)))].label;
+/** Full-stop shutter speeds; each step is exactly one stop. */
+export const SHUTTERS = ['1/8000', '1/4000', '1/2000', '1/1000', '1/500', '1/250', '1/125', '1/60', '1/30', '1/15', '1/8', '1/4', '1/2', '1"', '2"'];
+export const DEFAULT_SHUTTER_INDEX = 6; // 1/125
+export const shutterLabel = (i: number) => SHUTTERS[clampIdx(i, SHUTTERS.length)];
 
 export const ISO_VALUES = [50, 100, 200, 400, 800, 1600, 3200, 6400, 12800];
 
 export interface ExposureBreakdown {
-  evStops: number;
+  shutterStops: number;
   apertureStops: number;
   isoStops: number;
   totalStops: number;
   multiplier: number;
 }
 
-/** Linear radiance multiplier applied by the camera stage, relative to the photo as shot. */
+/** The exposure triangle: linear brightness multiplier relative to the photo as shot. */
 export function exposure(cam: {
-  ev: number;
+  shutterStops: number;
   fstopIndex: number;
   baseFstopIndex: number;
   iso: number;
-  aperturePriority: boolean;
+  shotIso: number;
 }): ExposureBreakdown {
-  const n = fstop(cam.fstopIndex);
-  const n0 = fstop(cam.baseFstopIndex);
-  const apertureStops = cam.aperturePriority ? 0 : 2 * Math.log2(n0 / n); // (N0/N)^2
-  const isoStops = Math.log2(cam.iso / 100);
-  const totalStops = cam.ev + apertureStops + isoStops;
-  return { evStops: cam.ev, apertureStops, isoStops, totalStops, multiplier: Math.pow(2, totalStops) };
-}
-
-/** Classic exposure value EV100 at a nominal shutter speed, for the readout. */
-export function shutterFor(cam: { ev: number }, baseShutter = 1 / 125): string {
-  const t = baseShutter * Math.pow(2, cam.ev);
-  if (t >= 1) return `${t.toFixed(t >= 10 ? 0 : 1)}s`;
-  return `1/${Math.round(1 / t)}s`;
-}
-
-/** Circle of confusion diameter on a 36 mm wide sensor, in mm. Distances in metres, focal length in mm. */
-export function cocMM(fNumber: number, focalMM: number, focusM: number, subjectM: number): number {
-  const S = focusM * 1000;
-  const z = subjectM * 1000;
-  const A = focalMM / fNumber;
-  if (S <= focalMM) return 0;
-  return (A * focalMM * Math.abs(S - z)) / (z * (S - focalMM));
+  const apertureStops = 2 * Math.log2(fstop(cam.baseFstopIndex) / fstop(cam.fstopIndex)); // (N0/N)^2
+  const isoStops = Math.log2(cam.iso / cam.shotIso);
+  const totalStops = cam.shutterStops + apertureStops + isoStops;
+  return { shutterStops: cam.shutterStops, apertureStops, isoStops, totalStops, multiplier: Math.pow(2, totalStops) };
 }
 
 /** Depth map nearness (0 far .. 1 near) to metres, interpolating inverse depth between far and near. */
 export function nearnessToMetres(n: number, near: number, far: number): number {
-  const inv = (1 / far) * (1 - n) + (1 / near) * n;
-  return 1 / inv;
+  return 1 / ((1 / far) * (1 - n) + (1 / near) * n);
 }

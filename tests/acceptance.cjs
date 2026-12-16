@@ -14,7 +14,7 @@ const HELPERS = () => {
     lin,
     reset(extra = {}) {
       const d = R.store.doc;
-      R.store.replaceDoc({ lights: [], camera: { ...d.camera, ev: 0, fstopIndex: 6, baseFstopIndex: 6, iso: 100, dof: true, sourceAllInFocus: false, aperturePriority: false, blurScale: 1, ...(extra.camera || {}) }, scene: { ...d.scene, ...(extra.scene || {}) } }, true);
+      R.store.replaceDoc({ lights: [], camera: { ...d.camera, shutterStops: 0, fstopIndex: 6, baseFstopIndex: 6, iso: 100, shotIso: 100, dof: true, sourceAllInFocus: false, ...(extra.camera || {}) }, scene: { ...d.scene, ...(extra.scene || {}) } }, true);
       R.store.setUI({ view: 'final', showOriginal: false, interacting: false });
     },
     cam(p) { R.store.updateCamera(p); R.store.commit(); },
@@ -54,11 +54,12 @@ const HELPERS = () => {
   async function load(file) {
     await page.locator('input[type=file]').first().setInputFiles(A + file);
     await page.waitForFunction((f) => window.relight?.store.ui.image?.name === f && !window.relight.store.ui.busy && ['ready', 'fallback'].includes(window.relight.store.ui.depth.state), file, { timeout: 300000 });
+    await page.waitForTimeout(800); // the app places the subject automatically once depth is in
     await page.evaluate(HELPERS);
     console.log(`  [${file}] depth: ${await page.evaluate(() => window.relight.store.ui.depth.message)}`);
   }
 
-  // ---------------- Check 1: lights off, EV 0, f/2.8 ≈ input (full-res export vs decoded JPEG)
+  // ---------------- Check 1: lights off, exposure as shot, f/2.8 ≈ input (full-res export vs decoded JPEG)
   await load('demo07.jpg');
   const b64 = fs.readFileSync(A + 'demo07.jpg').toString('base64');
   const c1 = await page.evaluate(async (b64) => {
@@ -82,19 +83,19 @@ const HELPERS = () => {
     return out;
   }, b64);
   const ok1 = Object.values(c1).every((r) => r.mean < 0.8 && r.pctOver2 < 0.5);
-  report('All lights off, EV 0, f/2.8 reproduces the input (full-res export vs decoded JPEG)', ok1,
+  report('All lights off, exposure as shot, f/2.8 reproduces the input (full-res export vs decoded JPEG)', ok1,
     Object.entries(c1).map(([k, r]) => `${k}: ${r.w}x${r.h} mean|Δ|=${r.mean.toFixed(3)}/255 max=${r.max} >2 levels: ${r.pctOver2.toFixed(3)}% worst@${JSON.stringify(r.at)}`).join(' | '));
 
   // ---------------- Check 2: moving a light changes shading on the correct side of forms
   const c2 = await page.evaluate(() => {
-    T.reset({ camera: { grain: false, dof: false }, scene: { shadows: false, specular: false, toneCurve: 'linear', ambient: 1 } });
+    T.reset({ camera: { grain: false, dof: false }, scene: { shadows: false, toneCurve: 'linear', ambient: 1 } });
     const R = window.relight;
     R.store.setUI({ view: 'normals' });
     const nrm = T.grab();
     R.store.setUI({ view: 'final' });
     const base = T.grab();
-    const runSide = (x) => {
-      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', type: 'point', enabled: true, x, y: 0.4, height: 0.12, colorMode: 'kelvin', kelvin: 6500, rgb: '#ffffff', intensity: 1, falloff: 0, size: 0, specular: 0, castShadows: false, targetX: 0, targetY: 0, coneAngle: 30, coneSoftness: 0 }] }, true);
+    const runSide = (angle) => {
+      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle, height: 0, distance: 1.5, intensity: 1, softness: 0, kelvin: 6500 }] }, true);
       const g = T.grab();
       let lf = 0, ln = 0, rf = 0, rn = 0;
       for (let i = 0; i < g.data.length; i += 4) {
@@ -105,23 +106,23 @@ const HELPERS = () => {
       }
       return { leftFacing: lf / ln, rightFacing: rf / rn, nL: ln, nR: rn };
     };
-    return { lightLeft: runSide(-0.3), lightRight: runSide(1.3) };
+    return { lightLeft: runSide(-90), lightRight: runSide(90) };
   });
   const ok2 = c2.lightLeft.leftFacing > 1.5 * c2.lightLeft.rightFacing && c2.lightRight.rightFacing > 1.5 * c2.lightRight.leftFacing;
   report('Moving a light brightens the surfaces facing it (normals from depth)', ok2,
     `light on left: Δ on left-facing ${c2.lightLeft.leftFacing.toFixed(4)} vs right-facing ${c2.lightLeft.rightFacing.toFixed(4)} | light on right: left-facing ${c2.lightRight.leftFacing.toFixed(4)} vs right-facing ${c2.lightRight.rightFacing.toFixed(4)} (pixels ${c2.lightLeft.nL}/${c2.lightLeft.nR})`);
 
-  // ---------------- Check 3: EV +1 doubles linear brightness of the lit scene
+  // ---------------- Check 3: one stop more exposure (shutter) doubles linear brightness of the lit scene
   const c3 = await page.evaluate(() => {
     const R = window.relight;
     const res = {};
     for (const curve of ['linear', 'filmic']) {
-      T.reset({ camera: { grain: false, dof: false }, scene: { toneCurve: curve, shadows: true, specular: true } });
-      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', type: 'point', enabled: true, x: 0.2, y: 0.3, height: 0.3, colorMode: 'kelvin', kelvin: 4000, rgb: '#ffffff', intensity: 1.5, falloff: 0.5, size: 0.2, specular: 1, castShadows: true, targetX: 0, targetY: 0, coneAngle: 30, coneSoftness: 0 }] }, true);
+      T.reset({ camera: { grain: false, dof: false }, scene: { toneCurve: curve, shadows: true } });
+      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle: -45, height: 35, distance: 1.5, intensity: 1.5, softness: 0.4, kelvin: 4000 }] }, true);
       const g0 = T.grab();
-      T.cam({ ev: 1 });
+      T.cam({ shutterStops: 1 });
       const g1 = T.grab();
-      // invert the display curve in the test to get back scene-linear values
+      // invert the display curve in the test to get back scene-linear values (the curve acts on the max channel)
       const inv = (y) => {
         if (curve === 'linear') return y;
         const aces = (x) => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
@@ -130,8 +131,8 @@ const HELPERS = () => {
       };
       const ratios = [];
       for (let i = 0; i < g0.data.length; i += 4 * 7) {
-        const a = inv(T.lin(g0.data[i + 1])), b = inv(T.lin(g1.data[i + 1]));
-        if (g1.data[i + 1] < 245 && g0.data[i + 1] > 40) ratios.push(b / a);
+        const m0 = Math.max(g0.data[i], g0.data[i + 1], g0.data[i + 2]), m1 = Math.max(g1.data[i], g1.data[i + 1], g1.data[i + 2]);
+        if (m1 < 245 && m0 > 40) ratios.push(inv(T.lin(m1)) / inv(T.lin(m0)));
       }
       ratios.sort((x, y) => x - y);
       res[curve] = { median: ratios[ratios.length >> 1], p10: ratios[Math.floor(ratios.length * 0.1)], p90: ratios[Math.floor(ratios.length * 0.9)], n: ratios.length };
@@ -139,7 +140,7 @@ const HELPERS = () => {
     return res;
   });
   const ok3 = Object.values(c3).every((r) => Math.abs(r.median - 2) < 0.05 && r.p10 > 1.85 && r.p90 < 2.15);
-  report('EV +1 doubles linear brightness of the lit scene', ok3,
+  report('One stop more exposure (shutter) doubles linear brightness of the lit scene', ok3,
     Object.entries(c3).map(([k, r]) => `${k}: ratio median ${r.median.toFixed(3)} (p10 ${r.p10.toFixed(3)}, p90 ${r.p90.toFixed(3)}, n=${r.n})`).join(' | '));
 
   // ---------------- Check 4: aperture brightness + depth of field (street scene, mostly sharp)
@@ -149,20 +150,22 @@ const HELPERS = () => {
     const out = { bright: {}, sharp: {} };
     // (a) brightness: unclipped pixels, ratio of linear values vs f/2.8, DoF off so only exposure differs
     T.reset({ camera: { grain: false, dof: false }, scene: { toneCurve: 'linear' } });
-    T.cam({ ev: -2 });
+    T.cam({ shutterStops: -2 });
     const ref = T.grab();
-    // EV is shifted per f-stop so pixels stay in range; expected ratio = 2^(EV-(-2)) * (N0/N)^2, reported normalised
+    // shutter is shifted per f-stop so pixels stay in range; expected ratio = 2^(stops-(-2)) * (N0/N)^2, reported normalised
     const evFor = { 'f1.4': -2, 'f2': -2, 'f8': 0, 'f22': 3 };
     for (const [i, l] of [[0, 'f1.4'], [3, 'f2'], [15, 'f8'], [24, 'f22']]) {
-      T.cam({ fstopIndex: i, ev: evFor[l] });
+      T.cam({ fstopIndex: i, shutterStops: evFor[l] });
       const g = T.grab();
       const r = [];
       for (let p = 0; p < g.data.length; p += 4 * 11) if (g.data[p + 1] < 245 && ref.data[p + 1] < 245 && g.data[p + 1] > 25 && ref.data[p + 1] > 25) r.push(T.lin(g.data[p + 1]) / T.lin(ref.data[p + 1]));
       r.sort((a, b) => a - b);
       out.bright[l] = { median: r[r.length >> 1] / Math.pow(2, evFor[l] + 2), n: r.length };
     }
-    // (b) depth of field: aperture priority so brightness is constant and sharpness is comparable
-    T.reset({ camera: { grain: false, dof: true, aperturePriority: true, nearDistance: 2, farDistance: 200 }, scene: { toneCurve: 'filmic' } });
+    // (b) depth of field: the shutter compensates each aperture (as a photographer would) so brightness is
+    // constant and sharpness is comparable
+    T.reset({ camera: { grain: false, dof: true, nearDistance: 2, farDistance: 200 }, scene: { toneCurve: 'filmic' } });
+    const at = (i) => ({ fstopIndex: i, shutterStops: (i - 6) / 3 });
     window.relight.focusAt(0.86, 0.90); // near white car, bottom right
     out.focus = R.store.doc.camera.focusDistance;
     const measure = (label) => {
@@ -171,9 +174,9 @@ const HELPERS = () => {
     };
     T.cam({ dof: false }); measure('no DoF');
     T.cam({ dof: true });
-    for (const [i, l] of [[0, 'f1.4'], [6, 'f2.8'], [15, 'f8']]) { T.cam({ fstopIndex: i }); measure(l); }
+    for (const [i, l] of [[0, 'f1.4'], [6, 'f2.8'], [15, 'f8']]) { T.cam(at(i)); measure(l); }
     T.cam({ sourceAllInFocus: true });
-    for (const [i, l] of [[0, 'AF f1.4'], [6, 'AF f2.8'], [15, 'AF f8'], [24, 'AF f22']]) { T.cam({ fstopIndex: i }); measure(l); }
+    for (const [i, l] of [[0, 'AF f1.4'], [6, 'AF f2.8'], [15, 'AF f8'], [24, 'AF f22']]) { T.cam(at(i)); measure(l); }
     return out;
   });
   console.log('      focus distance set by click on the near car:', c4.focus, 'm');

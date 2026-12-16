@@ -56,8 +56,26 @@ float toneInv1(float y, int c) {
   }
   return y;
 }
-vec3 toneFwd(vec3 x, int c) { return vec3(toneFwd1(x.r, c), toneFwd1(x.g, c), toneFwd1(x.b, c)); }
-vec3 toneInv(vec3 y, int c) { return vec3(toneInv1(y.r, c), toneInv1(y.g, c), toneInv1(y.b, c)); }
+// Hue-preserving: the curve acts on the brightest channel and RGB is scaled with it, so brightening keeps
+// colour saturation instead of drifting every channel toward white (which reads as a milky haze).
+// Only light pushed well past the photo's own white point (more than the photo could ever contain) is
+// rolled off toward white, so the round trip T(T^-1(photo)) remains an exact identity.
+float whitePoint(int c) { return c == 1 ? RW : (c == 2 ? FW : 1.0); }
+vec3 toneInv(vec3 y, int c) {
+  y = clamp(y, 0.0, 1.0);
+  float m = max(max(y.r, y.g), y.b);
+  if (m < 1e-6) return vec3(0.0);
+  return y * (toneInv1(m, c) / m);
+}
+vec3 toneFwd(vec3 x, int c) {
+  x = max(x, 0.0);
+  float m = max(max(x.r, x.g), x.b);
+  if (m < 1e-6) return vec3(0.0);
+  float t = toneFwd1(m, c);
+  vec3 o = x * (t / m);
+  float W = whitePoint(c);
+  return mix(o, vec3(t), smoothstep(W, 4.0 * W, m));
+}
 `;
 
 /** sRGB8 source (hardware-decoded to linear) → display-linear float photo at the set's resolution. */
@@ -169,85 +187,88 @@ void main() {
 export const MAX_LIGHTS_GLSL = 8;
 
 /**
- * Relighting. scene = T^-1(photo) * ambient + albedo * sum(diffuse_i) + sum(specular_i), all scene-linear.
- * Normals come from finite differences of the (mip-smoothed) depth map; shadows march the depth height field.
+ * Relighting in a metric camera space. Each pixel is unprojected to metres using the calibrated depth
+ * (near/far) and the focal length, so lights obey the inverse-square law against real distances: a light
+ * 1.5 m from the subject barely reaches a background 10 m away, as in a studio.
+ *   scene = T^-1(photo) * ambient + albedo * sum(E_i * wrappedLambert_i * shadow_i)
+ * Normals come from the depth map (shape) plus the photo's fine texture (detail).
  */
 export const LIGHT_FS = HEADER + COMMON + /* glsl */ `
 #define MAX_LIGHTS ${MAX_LIGHTS_GLSL}
 uniform sampler2D uPhoto;
 uniform sampler2D uDepth;
 uniform vec2 uRes;
-uniform float uAspect;
-uniform float uRelief;
+uniform float uAspect;     // H / W
+uniform float uRelief;     // shape strength for normals
 uniform float uNormalLod;
+uniform float uDetail;
 uniform float uAmbient;
-uniform float uShadingRemoval;
-uniform float uFlatLod;
-uniform float uMaxLod;
-uniform float uRoughness;
-uniform float uSpecAmt;
-uniform float uShadowSoft;
-uniform float uThickness;
+uniform float uNear, uFar; // metres
+uniform float uK;          // sensor width / focal length: lateral metres per metre of depth across the frame
+uniform vec2 uSubject;     // subject point (uv)
+uniform float uThick;      // occluder thickness as a fraction of subject distance
 uniform int uCurve;
 uniform int uNumLights;
 uniform int uShadowSteps;
 uniform int uShadows;
-uniform int uView;       // 0 final, 2 normals, 3 albedo, 4 shading
-uniform vec4 uLPos[MAX_LIGHTS];  // xyz world position, w type (0 point, 1 spot, 2 directional)
-uniform vec4 uLCol[MAX_LIGHTS];  // rgb linear colour * intensity, w falloff coefficient
-uniform vec4 uLDir[MAX_LIGHTS];  // spot: xyz axis, w cos(outer); directional: xyz direction to light
-uniform vec4 uLPar[MAX_LIGHTS];  // x radius (world units, or radians for directional), y cos(inner), z specular, w shadows
+uniform int uView;         // 0 final, 2 normals, 4 light only
+uniform vec4 uLRel[MAX_LIGHTS];  // xyz light position relative to the subject (m, camera space), w emitter radius (m)
+uniform vec4 uLCol[MAX_LIGHTS];  // rgb linear colour * power (illumination at 1 m)
 
-float heightAt(vec2 uv, float lod) { return textureLod(uDepth, uv, lod).r * uRelief; }
+float nearness(vec2 uv, float lod) { return textureLod(uDepth, uv, lod).r; }
+float zOf(float n) { return 1.0 / mix(1.0 / uFar, 1.0 / uNear, n); }
+// camera space: x right, y down, z away from the camera (metres)
+vec3 unproject(vec2 uv, float z) { return vec3((uv.x - 0.5) * uK * z, (uv.y - 0.5) * uAspect * uK * z, z); }
+vec2 project(vec3 q) { return vec2(q.x / (uK * q.z) + 0.5, q.y / (uAspect * uK * q.z) + 0.5); }
 
+float lumLog(vec2 uv) { return log(luma(textureLod(uPhoto, uv, 0.0).rgb) + 0.02); }
+
+// Normal in an image-aligned frame (x right, y down, z toward the camera).
 vec3 normalAt(vec2 uv) {
   float lod = uNormalLod;
   float px = exp2(floor(lod)) * (1.0 + fract(lod));
   vec2 e = px / uRes;
-  float hl = heightAt(uv - vec2(e.x, 0.0), lod);
-  float hr = heightAt(uv + vec2(e.x, 0.0), lod);
-  float hu = heightAt(uv - vec2(0.0, e.y), lod);
-  float hd = heightAt(uv + vec2(0.0, e.y), lod);
-  vec2 g = vec2((hr - hl) / (2.0 * e.x), (hd - hu) / (2.0 * e.y * uAspect));
+  float hl = nearness(uv - vec2(e.x, 0.0), lod), hr = nearness(uv + vec2(e.x, 0.0), lod);
+  float hu = nearness(uv - vec2(0.0, e.y), lod), hd = nearness(uv + vec2(0.0, e.y), lod);
+  vec2 g = uRelief * vec2((hr - hl) / (2.0 * e.x), (hd - hu) / (2.0 * e.y * uAspect));
   float gl = length(g);
-  if (gl > 8.0) g *= 8.0 / gl;   // depth discontinuities: limit to ~83 degrees
+  if (gl > 3.5) g *= 3.5 / gl;   // silhouettes: cap at ~74 degrees so edges do not glow or go black
+  // Fine detail: treat the photo's log-luminance texture as a tiny bump map (brighter = slightly raised).
+  vec2 d = 1.0 / uRes;
+  vec2 gd = vec2(lumLog(uv + vec2(d.x, 0.0)) - lumLog(uv - vec2(d.x, 0.0)),
+                 lumLog(uv + vec2(0.0, d.y)) - lumLog(uv - vec2(0.0, d.y))) * 0.5 / d.x;
+  g += uDetail * 0.0006 * gd;
   return normalize(vec3(-g, 1.0));
 }
 
-// Screen-space shadow: march from P toward the light over the height field. Soft via angular clearance
-// against the light's angular radius (penumbra estimate in the style of SDF soft shadows).
-// Occluders have finite thickness (uThickness, in relief units): a ray passing further below a surface than
-// that is behind the object, not blocked by it. Each step samples the depth mip matching its step length,
-// so thin structures (hair, nets, branches) average into partial shadow instead of aliasing into noise.
-float shadowRay(vec3 P, vec3 L, float maxT, float angRadius, float jitter) {
-  float tEnd = maxT;
-  if (L.z > 1e-4) tEnd = min(tEnd, (uRelief * 1.001 - P.z) / L.z);
-  // stop where the ray leaves the photo: nothing is known beyond it
-  if (L.x > 1e-6) tEnd = min(tEnd, (1.0 - P.x) / L.x);
-  else if (L.x < -1e-6) tEnd = min(tEnd, -P.x / L.x);
-  if (L.y > 1e-6) tEnd = min(tEnd, (uAspect - P.y) / L.y);
-  else if (L.y < -1e-6) tEnd = min(tEnd, -P.y / L.y);
-  float horiz = max(length(L.xy), 1e-3);
-  float t0 = 2.5 / (uRes.x * horiz);           // skip ~2.5 pixels to avoid self-shadowing
+// Shadow ray marched in metric space; occluders are the depth map's visible surfaces with finite thickness.
+float shadowRay(vec3 P, vec3 L, float D, float beta, float jitter) {
+  float pxm = uK * P.z / uRes.x;                       // metres per pixel at P
+  float horiz = max(length(L.xy), 0.15);
+  float t0 = 2.5 * pxm / horiz;
+  float tEnd = D * 0.98;
   if (tEnd <= t0) return 1.0;
-  float bias = uRelief * 0.003;
-  float thick = max(uThickness * uRelief, 1e-4);
-  float beta = max(angRadius, 0.004);
   float vis = 1.0;
   float n = float(uShadowSteps);
+  float thick = uThick * P.z;
   for (int i = 0; i < 160; i++) {
     if (i >= uShadowSteps) break;
-    // quadratic spacing: dense near the receiver where contact shadows matter
     float s = (float(i) + jitter) / n;
     float t = t0 + (tEnd - t0) * s * s;
-    float stepPx = (tEnd - t0) * (2.0 * s + 1.0 / n) / n * horiz * uRes.x;
     vec3 Q = P + L * t;
-    float h = heightAt(vec2(Q.x, Q.y / uAspect), clamp(log2(max(stepPx, 1.0)), 0.5, 6.0));
-    float below = h + bias - Q.z;                 // > 0: ray is under the occluder's front surface
-    if (below > thick) continue;                  // behind the object: light passes
-    float a = -below * horiz / t;                 // angular clearance seen from P
-    vis = min(vis, smoothstep(-beta, beta, a));
-    if (vis < 0.002) break;
+    if (Q.z < 0.05) break;
+    vec2 uv = project(Q);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+    float stepPx = (tEnd - t0) * (2.0 * s + 1.0 / n) / n * horiz / (uK * Q.z / uRes.x);
+    // Coarse mips would average thin things (hair, wires, nets) with what is behind them into a fake solid
+    // sheet, so the prefilter is capped at 4 px and each hit only removes part of the light: a lone thin
+    // occluder gives a partial shadow, a solid object (many consecutive hits) a full one.
+    float zs = zOf(nearness(uv, clamp(log2(max(stepPx, 1.0)), 0.0, 2.0)));
+    float behind = Q.z - zs * 1.004;                    // > 0: the ray is behind the visible surface
+    if (behind > thick) continue;                       // further back than the object is deep: light passes
+    float clear = smoothstep(-beta, beta, -behind * horiz / t);   // angular clearance vs emitter size
+    vis *= 1.0 - 0.7 * (1.0 - clear);
+    if (vis < 0.01) break;
   }
   return vis;
 }
@@ -256,76 +277,29 @@ void main() {
   vec2 uv = vUv;
   vec3 photo = textureLod(uPhoto, uv, 0.0).rgb;
   vec3 scene = toneInv(photo, uCurve);
-
-  // Albedo proxy: the photo itself, optionally flattened by dividing out low-frequency luminance.
-  vec3 albedo = photo;
-  if (uShadingRemoval > 0.0) {
-    float low = luma(textureLod(uPhoto, uv, uFlatLod).rgb);
-    float mean = luma(textureLod(uPhoto, vec2(0.5), uMaxLod).rgb);
-    albedo *= mix(1.0, clamp(mean / max(low, 1e-3), 0.25, 4.0), uShadingRemoval);
-    albedo = min(albedo, vec3(1.0));
-  }
-
   vec3 N = normalAt(uv);
   if (uView == 2) { outColor = vec4(srgbDecode(N * 0.5 + 0.5), 1.0); return; }
-  if (uView == 3) { outColor = vec4(albedo, 1.0); return; }
 
-  vec3 P = vec3(uv.x, uv.y * uAspect, heightAt(uv, 0.0));
-  vec3 V = vec3(0.0, 0.0, 1.0);   // orthographic viewer looking down -Z
-  float nv = max(N.z, 1e-3);
+  vec3 P = unproject(uv, zOf(nearness(uv, 0.0)));
+  vec3 S = unproject(uSubject, zOf(nearness(uSubject, 2.0)));
   float jitter = ign(gl_FragCoord.xy);
-  vec3 diffuse = vec3(0.0);
-  vec3 spec = vec3(0.0);
-  float rough = clamp(uRoughness, 0.03, 1.0);
-
+  vec3 E = vec3(0.0);
   for (int i = 0; i < MAX_LIGHTS; i++) {
     if (i >= uNumLights) break;
-    int type = int(uLPos[i].w + 0.5);
-    vec3 L;
-    float D;
-    float atten = 1.0;
-    float ang;   // angular radius of the emitter seen from P
-    if (type == 2) {
-      L = uLDir[i].xyz;
-      D = 1e4;
-      ang = uLPar[i].x;
-    } else {
-      vec3 d = uLPos[i].xyz - P;
-      D = max(length(d), 1e-4);
-      L = d / D;
-      float k = uLCol[i].w;
-      atten = 1.0 / (1.0 + k * k * D * D);
-      ang = atan(uLPar[i].x, D);
-      if (type == 1) atten *= smoothstep(uLDir[i].w, uLPar[i].y, dot(-L, uLDir[i].xyz));
-    }
-    if (atten <= 1e-5) continue;
-    // Wrapped Lambert approximates a spherical emitter: the terminator softens as the light grows.
-    float w = clamp(ang, 0.0, 0.8);
-    float nl = clamp((dot(N, L) + w) / (1.0 + w), 0.0, 1.0);
+    vec3 d = S + uLRel[i].xyz - P;
+    float D = max(length(d), 0.05);
+    vec3 L = d / D;
+    vec3 Ln = vec3(L.x, L.y, -L.z);                    // into the normal's frame (z toward camera)
+    float ang = atan(uLRel[i].w, D);                    // angular radius of the emitter
+    float w = clamp(ang, 0.0, 0.6);
+    float nl = clamp((dot(N, Ln) + w) / (1.0 + w), 0.0, 1.0);
     if (nl <= 0.0) continue;
-    float vis = 1.0;
-    if (uShadows == 1 && uLPar[i].w > 0.5) vis = shadowRay(P, L, D, ang * uShadowSoft, jitter);
-    vec3 E = uLCol[i].rgb * atten * vis;
-    diffuse += E * nl;
-    if (uSpecAmt > 0.0 && uLPar[i].z > 0.0) {
-      // GGX with Karis' sphere-light roughness widening. Scaled by PI to match the unnormalised Lambert above.
-      vec3 Hh = normalize(L + V);
-      float nh = max(dot(N, Hh), 0.0);
-      float a = clamp(rough * rough + ang * 0.5, 0.002, 1.0);
-      float a2 = a * a;
-      float den = nh * nh * (a2 - 1.0) + 1.0;
-      float Dg = a2 / (PI * den * den);
-      float kk = (rough + 1.0) * (rough + 1.0) / 8.0;
-      float nlr = max(dot(N, L), 1e-3);
-      float G = (nlr / (nlr * (1.0 - kk) + kk)) * (nv / (nv * (1.0 - kk) + kk));
-      float F = 0.04 + 0.96 * pow(1.0 - max(dot(Hh, V), 0.0), 5.0);
-      spec += E * (PI * Dg * G * F / (4.0 * nv)) * uLPar[i].z;
-    }
+    float vis = uShadows == 1 ? shadowRay(P, L, D, max(ang, 0.01), jitter) : 1.0;
+    E += uLCol[i].rgb / (D * D) * nl * vis;            // inverse-square law
   }
-
-  if (uView == 4) { outColor = vec4(diffuse * 0.5, 1.0); return; }
-  vec3 radiance = scene * uAmbient + albedo * diffuse + spec * uSpecAmt;
-  outColor = vec4(max(radiance, 0.0), 1.0);
+  if (uView == 4) { outColor = vec4(E * 0.25, 1.0); return; }
+  // Albedo proxy: the photo itself (no intrinsic decomposition is possible from one photo).
+  outColor = vec4(max(scene * uAmbient + photo * E, 0.0), 1.0);
 }`;
 
 /**

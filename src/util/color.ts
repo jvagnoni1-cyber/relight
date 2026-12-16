@@ -45,3 +45,11 @@ export function lightSwatch(mode: 'kelvin' | 'rgb', kelvin: number, hex: string)
   const [r, g, b] = kelvinToSrgb(kelvin);
   return rgbToHex(r, g, b);
 }
+
+/** Linear colour of a black-body light at unit luminance, so temperature never changes brightness. */
+export function kelvinLinear(kelvin: number): [number, number, number] {
+  const lin = kelvinToSrgb(kelvin).map(srgbToLinear) as [number, number, number];
+  const y = luminance(...lin);
+  return [lin[0] / y, lin[1] / y, lin[2] / y];
+}
+export const kelvinSwatch = (kelvin: number) => rgbToHex(...kelvinToSrgb(kelvin));
