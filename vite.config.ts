@@ -9,6 +9,8 @@ const isolation = {
 };
 
 export default defineConfig({
+  // Served from https://<user>.github.io/relight/ on GitHub Pages
+  base: process.env.PAGES_BASE ?? '/',
   plugins: [react()],
   server: { headers: isolation },
   preview: { headers: isolation },
