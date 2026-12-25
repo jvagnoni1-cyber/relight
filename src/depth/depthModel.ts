@@ -16,8 +16,8 @@ export interface ModelOption {
 
 const HF = 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/';
 export const MODELS: ModelOption[] = [
-  { id: 'da2s-fp32', label: 'Depth Anything V2 Small · fp32 (99 MB)', url: HF + 'model.onnx' },
-  { id: 'da2s-int8', label: 'Depth Anything V2 Small · int8 (27 MB, faster, rougher)', url: HF + 'model_quantized.onnx' },
+  { id: 'da2s-fp32', label: 'Best (99 MB)', url: HF + 'model.onnx' },
+  { id: 'da2s-int8', label: 'Lighter, rougher (27 MB)', url: HF + 'model_quantized.onnx' },
 ];
 
 /** `?model=<url>` overrides the model (e.g. a self-hosted copy). */
@@ -98,12 +98,12 @@ export interface DepthRunOptions {
 const round = (v: number, m: number) => Math.max(m, Math.round(v / m) * m);
 
 export async function estimateDepth(o: DepthRunOptions): Promise<DepthResult> {
-  o.onStatus('Loading ONNX Runtime…');
+  o.onStatus('Reading the photo…');
   const { ort, ep } = await loadOrt();
   if (!session || session.url !== o.model.url) {
-    o.onStatus('Downloading depth model…', 0);
-    const bytes = await fetchModel(o.model.url, (p) => o.onStatus('Downloading depth model…', p));
-    o.onStatus(`Initialising model (${ep})…`);
+    o.onStatus('Downloading the depth reader…', 0);
+    const bytes = await fetchModel(o.model.url, (p) => o.onStatus('Downloading the depth reader…', p));
+    o.onStatus('Getting ready…');
     let s: Ort.InferenceSession;
     let usedEp: string = ep;
     try {
@@ -129,7 +129,7 @@ export async function estimateDepth(o: DepthRunOptions): Promise<DepthResult> {
     mh = round(o.imageH * scale, 14);
   }
   const input = o.makeInput(mw, mh);
-  o.onStatus(`Estimating depth (${mw}×${mh}, ${session.ep})…`);
+  o.onStatus('Working out depth and shapes…');
   const t0 = performance.now();
   const feeds = { [s.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, mh, mw]) };
   const out = await s.run(feeds);

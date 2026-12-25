@@ -1,5 +1,6 @@
 // Acceptance checks for Relight. Start the dev server (npm run dev), then:
 //   ASSETS=<dir with demo01.jpg, demo07.jpg> [MODEL_URL=<onnx url>] [BASE=http://localhost:5173/] node tests/acceptance.cjs
+// PART=1 (relighting, exposure) or PART=2 (aperture) runs half, so the two can run side by side.
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
@@ -49,20 +50,22 @@ const HELPERS = () => {
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   await page.goto(BASE + QUERY);
   const results = [];
-  const report = (name, pass, detail) => { results.push({ name, pass, detail }); console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}\n      ${detail}`); };
+  const report = (name, pass, detail) => { results.push({ name, pass, detail }); console.log(`${process.uptime().toFixed(0)}s ${pass ? 'PASS' : 'FAIL'}  ${name}\n      ${detail}`); };
 
   async function load(file) {
     await page.locator('input[type=file]').first().setInputFiles(A + file);
     await page.waitForFunction((f) => window.relight?.store.ui.image?.name === f && !window.relight.store.ui.busy && ['ready', 'fallback'].includes(window.relight.store.ui.depth.state), file, { timeout: 300000 });
-    await page.waitForTimeout(800); // the app places the subject automatically once depth is in
+    await page.waitForFunction(() => window.relight.store.ui.candidates.length > 0, null, { timeout: 60000 }); // subject picked
     await page.evaluate(HELPERS);
     console.log(`  [${file}] depth: ${await page.evaluate(() => window.relight.store.ui.depth.message)}`);
   }
 
+  let c1, c2, c3, c4;
+  if (process.env.PART !== '2') {
   // ---------------- Check 1: lights off, exposure as shot, f/2.8 ≈ input (full-res export vs decoded JPEG)
   await load('demo07.jpg');
   const b64 = fs.readFileSync(A + 'demo07.jpg').toString('base64');
-  const c1 = await page.evaluate(async (b64) => {
+  c1 = await page.evaluate(async (b64) => {
     T.reset();
     const R = window.relight;
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -87,7 +90,7 @@ const HELPERS = () => {
     Object.entries(c1).map(([k, r]) => `${k}: ${r.w}x${r.h} mean|Δ|=${r.mean.toFixed(3)}/255 max=${r.max} >2 levels: ${r.pctOver2.toFixed(3)}% worst@${JSON.stringify(r.at)}`).join(' | '));
 
   // ---------------- Check 2: moving a light changes shading on the correct side of forms
-  const c2 = await page.evaluate(() => {
+  c2 = await page.evaluate(() => {
     T.reset({ camera: { grain: false, dof: false }, scene: { shadows: false, toneCurve: 'linear', ambient: 1 } });
     const R = window.relight;
     R.store.setUI({ view: 'normals' });
@@ -113,7 +116,7 @@ const HELPERS = () => {
     `light on left: Δ on left-facing ${c2.lightLeft.leftFacing.toFixed(4)} vs right-facing ${c2.lightLeft.rightFacing.toFixed(4)} | light on right: left-facing ${c2.lightRight.leftFacing.toFixed(4)} vs right-facing ${c2.lightRight.rightFacing.toFixed(4)} (pixels ${c2.lightLeft.nL}/${c2.lightLeft.nR})`);
 
   // ---------------- Check 3: one stop more exposure (shutter) doubles linear brightness of the lit scene
-  const c3 = await page.evaluate(() => {
+  c3 = await page.evaluate(() => {
     const R = window.relight;
     const res = {};
     for (const curve of ['linear', 'filmic']) {
@@ -143,9 +146,11 @@ const HELPERS = () => {
   report('One stop more exposure (shutter) doubles linear brightness of the lit scene', ok3,
     Object.entries(c3).map(([k, r]) => `${k}: ratio median ${r.median.toFixed(3)} (p10 ${r.p10.toFixed(3)}, p90 ${r.p90.toFixed(3)}, n=${r.n})`).join(' | '));
 
+  }
+  if (process.env.PART !== '1') {
   // ---------------- Check 4: aperture brightness + depth of field (street scene, mostly sharp)
   await load('demo01.jpg');
-  const c4 = await page.evaluate(() => {
+  c4 = await page.evaluate(() => {
     const R = window.relight;
     const out = { bright: {}, sharp: {} };
     // (a) brightness: unclipped pixels, ratio of linear values vs f/2.8, DoF off so only exposure differs
@@ -194,8 +199,9 @@ const HELPERS = () => {
     `relative to the photo (shot at f/2.8): far f/1.4 ${sh['f1.4'].far.toFixed(2)} < f/2.8 ${sh['f2.8'].far.toFixed(2)} (= no DoF ${sh['no DoF'].far.toFixed(2)}), focus plane f/1.4 ${sh['f1.4'].focus.toFixed(2)} vs ${sh['f2.8'].focus.toFixed(2)}. ` +
     `All-in-focus source, far: f/1.4 ${sh['AF f1.4'].far.toFixed(2)} < f/2.8 ${sh['AF f2.8'].far.toFixed(2)} < f/8 ${sh['AF f8'].far.toFixed(2)} < f/22 ${sh['AF f22'].far.toFixed(2)}`);
 
+  }
   report('No console errors', errors.length === 0, errors.length ? errors.slice(0, 5).join(' || ') : `0 errors, ${warnings.length} warnings${warnings.length ? ': ' + warnings.slice(0, 3).join(' || ') : ''}`);
-  fs.writeFileSync(path.join(__dirname, 'acceptance-results.json'), JSON.stringify({ results, c1, c2, c3, c4 }, null, 2));
+  fs.writeFileSync(path.join(__dirname, `acceptance-results${process.env.PART || ''}.json`), JSON.stringify({ results, c1, c2, c3, c4 }, null, 2));
   await browser.close();
   process.exit(results.every((r) => r.pass) ? 0 : 1);
 })();

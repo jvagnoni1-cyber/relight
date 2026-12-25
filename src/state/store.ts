@@ -21,10 +21,12 @@ export const defaultCamera = (): Camera => ({
 export const defaultScene = (): SceneSettings => ({
   ambient: 1,
   subject: { u: 0.5, v: 0.45 },
+  lightScale: 1,
+  recover: 0.35,
   shadows: true,
   shadowThickness: 0.25,
-  relief: 0.25,
-  normalSmoothing: 1.5,
+  relief: 0.65,
+  normalSmoothing: 1,
   detail: 0.5,
   toneCurve: 'filmic',
 });
@@ -34,9 +36,9 @@ export const newId = () => `L${Date.now().toString(36)}${(idCounter++).toString(
 
 /** Classic three-point presets. Key 45° to one side and up; fill opposite, lower and ~2 stops weaker; back behind. */
 export const PRESETS: Record<LightRole, Omit<Light, 'id' | 'enabled'>> = {
-  key: { name: 'Key', role: 'key', angle: -45, height: 35, distance: 1.5, intensity: 2.2, softness: 0.5, kelvin: 5600 },
+  key: { name: 'Key', role: 'key', angle: -45, height: 35, distance: 1.5, intensity: 2.8, softness: 0.5, kelvin: 5600 },
   fill: { name: 'Fill', role: 'fill', angle: 50, height: 10, distance: 2, intensity: 1, softness: 0.85, kelvin: 5600 },
-  back: { name: 'Back', role: 'back', angle: 155, height: 40, distance: 1.5, intensity: 3, softness: 0.2, kelvin: 5600 },
+  back: { name: 'Back', role: 'back', angle: 155, height: 40, distance: 1.5, intensity: 4, softness: 0.2, kelvin: 5600 },
   extra: { name: 'Light', role: 'extra', angle: 0, height: 20, distance: 2, intensity: 1.5, softness: 0.5, kelvin: 5600 },
 };
 
@@ -53,6 +55,10 @@ const defaultUI = (): UIState => ({
   interacting: false,
   image: null,
   depth: { state: 'none', message: '' },
+  shot: null,
+  candidates: [],
+  guides: true,
+  panel: 'light',
   toast: null,
   busy: null,
 });

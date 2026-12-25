@@ -1,5 +1,6 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { store } from '../state/store';
+import { Icon, type IconName } from './icons';
 
 const beginInteract = () => {
   if (!store.ui.interacting) store.setUI({ interacting: true });
@@ -15,58 +16,64 @@ export interface SliderProps {
   min: number;
   max: number;
   step?: number;
-  /** Default value; double-click the slider to reset. */
+  /** Default value. When the value differs, a reset button appears. */
   def?: number;
   format?: (v: number) => string;
   onChange: (v: number) => void;
+  /** One line shown under the slider. */
+  note?: string;
   title?: string;
-  disabled?: boolean;
-  /** Optional tick labels under the track. */
-  ticks?: { value: number; label: string }[];
+  /** CSS background for the track, when the track itself means something (e.g. warm to cool). */
+  track?: string;
+  ends?: [string, string];
 }
 
 export function Slider(p: SliderProps) {
   const id = useId();
+  const step = p.step ?? (p.max - p.min) / 200;
+  const text = p.format ? p.format(p.value) : p.value.toFixed(2);
+  const changed = p.def !== undefined && Math.abs(p.value - p.def) > step * 0.51;
+  const fill = ((p.value - p.min) / (p.max - p.min)) * 100;
   return (
-    <div className={'ctl slider' + (p.disabled ? ' disabled' : '')} title={p.title}>
+    <div className="ctl slider" title={p.title}>
       <div className="ctl-row">
         <label htmlFor={id}>{p.label}</label>
-        <span className="val">{p.format ? p.format(p.value) : p.value.toFixed(2)}</span>
+        {changed && (
+          <button className="reset" aria-label={`Reset ${p.label}`} title="Reset" onClick={() => { p.onChange(p.def!); store.commit(); }}>
+            <Icon name="reset" />
+          </button>
+        )}
+        <output htmlFor={id}>{text}</output>
       </div>
       <input
         id={id}
         type="range"
         min={p.min}
         max={p.max}
-        step={p.step ?? (p.max - p.min) / 200}
+        step={step}
         value={p.value}
-        disabled={p.disabled}
+        aria-valuetext={text}
+        className={p.track ? 'painted' : ''}
+        style={{ '--fill': `${Math.max(0, Math.min(100, fill))}%`, ...(p.track ? { '--track': p.track } : {}) } as React.CSSProperties}
         onPointerDown={beginInteract}
         onPointerUp={endInteract}
         onPointerCancel={endInteract}
         onKeyUp={() => store.commit()}
         onBlur={endInteract}
-        onDoubleClick={() => p.def !== undefined && p.onChange(p.def)}
         onChange={(e) => p.onChange(parseFloat(e.target.value))}
       />
-      {p.ticks && (
-        <div className="ticks">
-          {p.ticks.map((t) => (
-            <span key={t.value} style={{ left: `${((t.value - p.min) / (p.max - p.min)) * 100}%` }}>
-              {t.label}
-            </span>
-          ))}
-        </div>
-      )}
+      {p.ends && <div className="ends"><span>{p.ends[0]}</span><span>{p.ends[1]}</span></div>}
+      {p.note && <p className="note">{p.note}</p>}
     </div>
   );
 }
 
-export function Toggle(p: { label: string; checked: boolean; onChange: (v: boolean) => void; title?: string }) {
+export function Switch(p: { label: string; checked: boolean; onChange: (v: boolean) => void; title?: string; hideLabel?: boolean }) {
   return (
-    <label className="ctl toggle" title={p.title}>
-      <input type="checkbox" checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} />
-      <span>{p.label}</span>
+    <label className="switch" title={p.title}>
+      {!p.hideLabel && <span>{p.label}</span>}
+      <input type="checkbox" role="switch" aria-label={p.label} checked={p.checked} onChange={(e) => p.onChange(e.target.checked)} />
+      <i aria-hidden="true" />
     </label>
   );
 }
@@ -76,40 +83,61 @@ export function Select<T extends string | number>(p: {
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
-  title?: string;
 }) {
   const id = useId();
   return (
-    <div className="ctl select" title={p.title}>
+    <div className="ctl select">
       <label htmlFor={id}>{p.label}</label>
       <select
         id={id}
         value={String(p.value)}
         onChange={(e) => {
-          const raw = e.target.value;
-          const opt = p.options.find((o) => String(o.value) === raw);
+          const opt = p.options.find((o) => String(o.value) === e.target.value);
           if (opt) p.onChange(opt.value);
         }}
       >
         {p.options.map((o) => (
-          <option key={String(o.value)} value={String(o.value)}>
-            {o.label}
-          </option>
+          <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
         ))}
       </select>
     </div>
   );
 }
 
-export function Section(p: { title: string; children: ReactNode; right?: ReactNode }) {
+export function FileButton(p: { label: string; accept: string; onFile: (f: File) => void; icon?: IconName; className?: string; disabled?: boolean }) {
+  const ref = useRef<HTMLInputElement>(null);
   return (
-    <section className="panel">
-      <header>
-        <h2>{p.title}</h2>
-        {p.right}
-      </header>
-      <div className="panel-body">{p.children}</div>
-    </section>
+    <>
+      <button className={p.className} disabled={p.disabled} onClick={() => ref.current?.click()} aria-label={p.label}>
+        {p.icon && <Icon name={p.icon} />}
+        <span>{p.label}</span>
+      </button>
+      <input ref={ref} type="file" accept={p.accept} hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) p.onFile(f); }} />
+    </>
+  );
+}
+
+/** Small popover menu. Closes on outside click, Escape, or choosing an item. */
+export function Menu(p: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (e: Event) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !d.contains(e.target as Node)) d.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
+  return (
+    <details className="menu" ref={ref}>
+      <summary className="btn" aria-label={p.label} title={p.label}><Icon name="more" /></summary>
+      <div className="menu-items" onClick={() => setTimeout(() => { if (ref.current) ref.current.open = false; })}>{p.children}</div>
+    </details>
   );
 }
 

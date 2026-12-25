@@ -2,9 +2,9 @@ import { useEffect } from 'react';
 import { store, useStore } from './state/store';
 import { Viewport } from './ui/Viewport';
 import { Toolbar } from './ui/Toolbar';
-import { LightsPanel, SceneControls, deleteLight, duplicateLight } from './ui/LightsPanel';
-import { AdvancedPanel, CameraPanel } from './ui/CameraPanel';
-import { Section } from './ui/controls';
+import { LightsPanel } from './ui/LightsPanel';
+import { deleteLight, duplicateLight } from './ui/setups';
+import { AdvancedPanel, CameraBar } from './ui/CameraPanel';
 import { openImageFile } from './engine';
 
 export function App() {
@@ -31,6 +31,8 @@ export function App() {
         deleteLight(store.ui.selectedId);
       } else if (e.key.toLowerCase() === 'b' && !mod && store.ui.image) {
         store.setUI({ showOriginal: !store.ui.showOriginal });
+      } else if (e.key.toLowerCase() === 'g' && !mod && store.ui.image) {
+        store.setUI({ guides: !store.ui.guides });
       }
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -51,40 +53,28 @@ export function App() {
     return () => clearTimeout(t);
   }, [ui.toast]);
 
-  const d = ui.depth;
   return (
-    <div className="app">
+    <div className={'app' + (ui.image ? '' : ' no-photo')} data-panel={ui.panel}>
       <Toolbar />
-      <div className="main">
+      <main>
         <div className="stage">
           <Viewport />
-          {ui.image && (
-            <div className="statusbar">
-              <span className="warn" title="A single photo cannot be split into surface colour and lighting, so the photo itself is used as the surface colour.">
-                ⚠ Shadows already in the photo stay; new light adds to them.
-              </span>
-              <span className={'depth ' + d.state}>
-                {d.state === 'loading-model' && d.progress !== undefined
-                  ? `${d.message} ${Math.round(d.progress * 100)}%`
-                  : d.message}
-              </span>
-              <span className="dim">
-                {ui.image.name} · {ui.image.width}×{ui.image.height}
-              </span>
-            </div>
-          )}
-          {ui.toast && <div className="toast">{ui.toast}</div>}
+          {ui.toast && <div className="toast" role="status">{ui.toast}</div>}
         </div>
-        <aside className="sidebar">
-          <Section title="Existing light">
-            <SceneControls />
-          </Section>
-          <LightsPanel />
-          <CameraPanel />
-          <AdvancedPanel />
-          <p className="hint footer">B: before/after · Ctrl+Z / Ctrl+Shift+Z: undo/redo · Del: delete selected light</p>
-        </aside>
-      </div>
+        {ui.image && (
+          <>
+            <nav className="panel-tabs" role="tablist" aria-label="Panel">
+              <button role="tab" aria-selected={ui.panel === 'light'} onClick={() => store.setUI({ panel: 'light' })}>Lights</button>
+              <button role="tab" aria-selected={ui.panel === 'camera'} onClick={() => store.setUI({ panel: 'camera' })}>Camera</button>
+            </nav>
+            <CameraBar />
+            <aside className="sidebar">
+              <LightsPanel />
+              <AdvancedPanel />
+            </aside>
+          </>
+        )}
+      </main>
     </div>
   );
 }

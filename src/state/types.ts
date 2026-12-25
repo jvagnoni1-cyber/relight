@@ -1,6 +1,6 @@
 export type LightRole = 'key' | 'fill' | 'back' | 'extra';
 export type ToneCurve = 'filmic' | 'reinhard' | 'linear';
-export type ViewMode = 'final' | 'depth' | 'normals' | 'shading' | 'focus';
+export type ViewMode = 'final' | 'depth' | 'normals' | 'shading' | 'focus' | 'surface';
 
 /**
  * One kind of light: a soft photographic light placed around the subject, as on a lighting diagram.
@@ -25,7 +25,7 @@ export interface Camera {
   fstopIndex: number; // index into FSTOPS
   iso: number;
   // the photo as shot (the reference that reproduces it exactly)
-  shotShutterIndex: number; // index into SHUTTERS
+  shotShutterIndex: number; // index into SHUTTERS (third stops)
   baseFstopIndex: number;
   shotIso: number;
   focalLength: number; // mm, full-frame equivalent
@@ -40,9 +40,11 @@ export interface Camera {
 export interface SceneSettings {
   ambient: number; // existing light kept (1 = as shot)
   subject: { u: number; v: number }; // point the lights are arranged around (also the focus point)
+  lightScale: number; // size of the lighting set: 1 = person-sized, 4 = boat-sized; light distances scale with it
+  recover: number; // how much of the photo's own light is evened out before new light is added, 0..1
   shadows: boolean;
   shadowThickness: number; // how deep objects are assumed to be, as a fraction of subject distance
-  relief: number; // shape strength for normals
+  relief: number; // shape strength: 1 = as measured from depth
   normalSmoothing: number;
   detail: number; // fine surface detail from the photo's texture
   toneCurve: ToneCurve;
@@ -61,6 +63,27 @@ export interface ImageInfo {
   height: number;
 }
 
+/** Something in the photo the lights and focus can be aimed at. */
+export interface Candidate {
+  label: string;
+  u: number;
+  v: number;
+  box: { x: number; y: number; w: number; h: number }; // 0..1
+  size: number; // assumed real size (m) of the box's `along` side
+  along: 'w' | 'h';
+  scale: number; // lighting set size that suits it
+  score: number;
+}
+
+/** Camera settings stored in the photo file. */
+export interface ShotInfo {
+  camera?: string;
+  shutter?: number; // seconds
+  fnumber?: number;
+  iso?: number;
+  focal?: number; // mm, full-frame equivalent
+}
+
 export interface DepthStatus {
   state: 'none' | 'loading-model' | 'running' | 'ready' | 'fallback' | 'error';
   message: string;
@@ -75,13 +98,17 @@ export interface UIState {
   interacting: boolean;
   image: ImageInfo | null;
   depth: DepthStatus;
+  shot: ShotInfo | null;
+  candidates: Candidate[];
+  guides: boolean; // markers over the photo
+  panel: 'light' | 'camera'; // which panel a small screen shows
   toast: string | null;
   busy: string | null;
 }
 
 export interface ProjectFile {
   app: 'relight';
-  version: 2;
+  version: 3;
   image: ImageInfo;
   lights: Light[];
   camera: Camera;

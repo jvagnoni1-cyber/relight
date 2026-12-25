@@ -16,6 +16,8 @@ import { exposure, fstop } from '../util/camera';
 import { kelvinLinear } from '../util/color';
 
 export const PREVIEW_WIDTH = 1500;
+/** Preview size limit, so tall photos cost no more than wide ones. `?px=` overrides it (used by tests). */
+const PREVIEW_PIXELS = Number(new URLSearchParams(location.search).get('px')) || 2_000_000;
 type Quality = 'draft' | 'preview' | 'export';
 
 const QUALITY = {
@@ -30,16 +32,19 @@ interface RenderSet {
   quality: Quality;
   photo: Target; // display-linear photo, mipmapped
   depth: Target; // nearness 0..1, mipmapped
+  normal: Target; // xyz surface direction, w distance (m)
+  light: Target; // light arriving from the virtual lights
+  illum: Target; // low-res estimate of the existing light
   lit: Target; // scene-linear radiance, mipmapped
   coc: Target; // RG: signed CoC px, nearness
   tile: Target | null;
   tileD: Target | null;
   tileSize: number;
   dof: Target;
-  keys: { photo?: string; depth?: string; light?: string; coc?: string; dof?: string };
+  keys: { photo?: string; depth?: string; normal?: string; illum?: string; light?: string; lit?: string; coc?: string; dof?: string };
 }
 
-const VIEW_CODES: Record<ViewMode, number> = { final: 0, depth: 1, normals: 2, shading: 4, focus: 5 };
+const VIEW_CODES: Record<ViewMode, number> = { final: 0, depth: 1, normals: 2, shading: 4, focus: 5, surface: 6 };
 const CURVE_CODES = { linear: 0, reinhard: 1, filmic: 2 } as const;
 
 /** Largest blur radius (px at the given width) the camera settings can produce; used to size the gather. */
@@ -91,7 +96,13 @@ export class Renderer {
     mk('depthFallback', S.DEPTH_FALLBACK_FS);
     mk('reduce', S.REDUCE_FS);
     mk('depthRefine', S.DEPTH_REFINE_FS);
+    mk('normal', S.NORMAL_FS);
+    mk('normalSmooth', S.NORMAL_SMOOTH_FS);
+    mk('illumInit', S.ILLUM_INIT_FS);
+    mk('illumSmooth', S.ILLUM_SMOOTH_FS);
+    mk('analyse', S.ANALYSE_FS);
     mk('light', S.LIGHT_FS);
+    mk('compose', S.COMPOSE_FS);
     mk('coc', S.COC_FS);
     mk('tileMax', S.TILE_MAX_FS);
     mk('tileDilate', S.TILE_DILATE_FS);
@@ -222,6 +233,25 @@ export class Renderer {
     return vals[12];
   }
 
+  /** Coarse per-cell statistics (brightness, fine contrast, nearness, blown-out share), top row first. */
+  analyse(cols: number): { cols: number; rows: number; data: Float32Array } | null {
+    if (!this.src || !this.doc || !this.ui) return null;
+    this.renderNow();
+    const set = this.sets.preview ?? this.sets.draft;
+    if (!set) return null;
+    const gl = this.gl;
+    const rows = Math.max(1, Math.round((cols * set.h) / set.w));
+    const t = createTarget(gl, cols, rows, 'rgba32f', { filter: 'nearest' });
+    this.p.analyse.use().tex('uPhoto', set.photo.tex).tex('uDepth', set.depth.tex).f('uGrid', [cols, rows]).f('uRes', [set.w, set.h]);
+    drawTo(gl, t);
+    const data = new Float32Array(cols * rows * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.readPixels(0, 0, cols, rows, gl.RGBA, gl.FLOAT, data);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    deleteTarget(gl, t);
+    return { cols, rows, data };
+  }
+
   // ---------------------------------------------------------------- state + scheduling
 
   setState(doc: Doc, ui: UIState) {
@@ -239,7 +269,8 @@ export class Renderer {
   }
 
   previewSize() {
-    const w = Math.min(this.srcW, PREVIEW_WIDTH, this.caps.maxViewport);
+    const fit = Math.sqrt((PREVIEW_PIXELS * this.srcW) / this.srcH);
+    const w = Math.round(Math.min(this.srcW, PREVIEW_WIDTH, fit, this.caps.maxViewport));
     return { w, h: Math.max(1, Math.round((this.srcH * w) / this.srcW)) };
   }
 
@@ -273,6 +304,9 @@ export class Renderer {
       quality,
       photo: createTarget(gl, w, h, 'rgba16f', { mips: true }),
       depth: createTarget(gl, w, h, depthFmt, { mips: true }),
+      normal: createTarget(gl, w, h, 'rgba16f'),
+      light: createTarget(gl, w, h, 'rgba16f', { filter: 'nearest' }),
+      illum: createTarget(gl, 1, 1, 'rgba16f', { filter: 'nearest' }),
       lit: createTarget(gl, w, h, 'rgba16f', { mips: true }),
       coc: createTarget(gl, w, h, 'rg16f', { filter: 'nearest' }),
       dof: createTarget(gl, w, h, 'rgba16f'),
@@ -286,7 +320,7 @@ export class Renderer {
   private deleteSet(s: RenderSet | undefined) {
     if (!s) return;
     const gl = this.gl;
-    [s.photo, s.depth, s.lit, s.coc, s.dof, s.tile, s.tileD].forEach((t) => deleteTarget(gl, t));
+    [s.photo, s.depth, s.normal, s.light, s.illum, s.lit, s.coc, s.dof, s.tile, s.tileD].forEach((t) => deleteTarget(gl, t));
   }
 
   private freeSets() {
@@ -330,38 +364,91 @@ export class Renderer {
 
     // 3. lighting
     const cam = doc.camera;
-    const lights = packLights(doc.lights);
     const sc = doc.scene;
-    const lightView = view === 'normals' || view === 'shading' ? view : 'final';
-    const kLight = `${kDepth}|${JSON.stringify([lights.key, sc, cam.nearDistance, cam.farDistance, cam.focalLength, lightView])}`;
-    if (set.keys.light !== kLight) {
-      this.p.light
-        .use()
-        .tex('uPhoto', set.photo.tex)
+    const lights = packLights(doc.lights, sc.lightScale);
+    const px = set.w / PREVIEW_WIDTH;
+    const geo = (p: Program) =>
+      p
         .tex('uDepth', set.depth.tex)
         .f('uRes', [set.w, set.h])
         .f('uAspect', set.h / set.w)
-        .f('uRelief', sc.relief)
-        // smoothing is specified at preview resolution; keep it the same physical size at other resolutions
-        .f('uNormalLod', Math.max(0, sc.normalSmoothing + Math.log2(set.w / PREVIEW_WIDTH)))
-        .f('uDetail', sc.detail * (PREVIEW_WIDTH / set.w))
-        .f('uAmbient', sc.ambient)
         .f('uNear', cam.nearDistance)
         .f('uFar', cam.farDistance)
-        .f('uK', 36 / cam.focalLength)
+        .f('uK', 36 / cam.focalLength);
+    const kGeo = `${kDepth}|${JSON.stringify([cam.nearDistance, cam.farDistance, cam.focalLength])}`;
+
+    // 3a. surface directions
+    const kNormal = `${kGeo}|${sc.relief}|${sc.normalSmoothing}`;
+    if (set.keys.normal !== kNormal) {
+      geo(this.p.normal.use()).f('uRelief', sc.relief).f('uStep', Math.max(1, 3 * px)).f('uRound', 1);
+      drawTo(gl, set.normal);
+      const tmp = createTarget(gl, set.w, set.h, 'rgba16f');
+      let a = set.normal, b = tmp;
+      const steps = sc.normalSmoothing <= 0 ? [] : [1, 2, 4, 2].map((k) => Math.max(1, k * px * sc.normalSmoothing));
+      for (const st of steps) {
+        this.p.normalSmooth.use().tex('uSrc', a.tex).f('uStep', st);
+        drawTo(gl, b);
+        [a, b] = [b, a];
+      }
+      set.normal = a;
+      deleteTarget(gl, b);
+      set.keys.normal = kNormal;
+    }
+
+    // 3b. how the scene is already lit (always estimated at the same small size, so every resolution agrees)
+    if (set.keys.illum !== kGeo) {
+      const s = 320 / Math.max(set.w, set.h);
+      const iw = Math.max(1, Math.round(set.w * s)), ih = Math.max(1, Math.round(set.h * s));
+      let a = createTarget(gl, iw, ih, 'rgba16f', { filter: 'nearest' });
+      let b = createTarget(gl, iw, ih, 'rgba16f', { filter: 'nearest' });
+      geo(this.p.illumInit.use()).tex('uPhoto', set.photo.tex).f('uLod', Math.max(0, Math.log2(1 / s)));
+      drawTo(gl, a);
+      for (const st of [1, 2, 4, 8, 12]) {
+        this.p.illumSmooth.use().tex('uSrc', a.tex).f('uStep', st);
+        drawTo(gl, b);
+        [a, b] = [b, a];
+      }
+      deleteTarget(gl, set.illum);
+      deleteTarget(gl, b);
+      set.illum = a;
+      set.keys.illum = kGeo;
+    }
+
+    const lightView = view === 'normals' || view === 'shading' || view === 'surface' ? view : 'final';
+    const changed = lights.count > 0 || sc.ambient !== 1 || Math.abs(exposure(cam).totalStops) > 0.01;
+    const kLight = `${kNormal}|${JSON.stringify([lights.key, sc.detail, sc.subject, sc.lightScale, sc.shadows, sc.shadowThickness])}`;
+    if (set.keys.light !== kLight) {
+      geo(this.p.light.use())
+        .tex('uPhoto', set.photo.tex)
+        .tex('uNormal', set.normal.tex)
+        .f('uDetail', sc.detail / Math.sqrt(px))
         .f('uSubject', [sc.subject.u, sc.subject.v])
+        .f('uScale', sc.lightScale)
         .f('uThick', sc.shadowThickness)
-        .i('uCurve', CURVE_CODES[sc.toneCurve])
         .i('uNumLights', lights.count)
         .i('uShadowSteps', q.shadowSteps)
         .i('uShadows', sc.shadows ? 1 : 0)
-        .i('uView', VIEW_CODES[lightView])
         .f('uLRel', lights.rel)
         .f('uLCol', lights.col);
+      drawTo(gl, set.light);
+      set.keys.light = kLight;
+    }
+    const kLit = `${kLight}|${JSON.stringify([sc.ambient, sc.recover, sc.toneCurve, lightView, changed])}`;
+    if (set.keys.lit !== kLit) {
+      geo(this.p.compose.use())
+        .tex('uPhoto', set.photo.tex)
+        .tex('uNormal', set.normal.tex)
+        .tex('uIllum', set.illum.tex)
+        .tex('uLight', set.light.tex)
+        .f('uAmbient', sc.ambient)
+        .f('uRecover', sc.recover)
+        .f('uDeband', changed ? 1 : 0)
+        .i('uCurve', CURVE_CODES[sc.toneCurve])
+        .i('uView', VIEW_CODES[lightView]);
       drawTo(gl, set.lit);
       gl.bindTexture(gl.TEXTURE_2D, set.lit.tex);
       gl.generateMipmap(gl.TEXTURE_2D);
-      set.keys.light = kLight;
+      set.keys.lit = kLit;
     }
 
     // 4. circle of confusion + tile max
@@ -404,7 +491,7 @@ export class Renderer {
 
     // 5. bokeh gather
     if (cam.dof && maxCoc >= 0.5 && view === 'final') {
-      const kDof = `${kLight}|${kCoc}`;
+      const kDof = `${kLit}|${kCoc}`;
       if (set.keys.dof !== kDof) {
         this.p.dof
           .use()
@@ -515,13 +602,13 @@ export function lightOffset(l: Light): [number, number, number] {
 /** Emitter radius in metres for a softness of 0..1 (bare bulb .. ~1.2 m softbox). */
 export const emitterRadius = (softness: number) => 0.02 + 0.6 * softness * softness;
 
-export function packLights(all: Light[]) {
+export function packLights(all: Light[], scale = 1) {
   const on = all.filter((l) => l.enabled && l.intensity > 0).slice(0, S.MAX_LIGHTS_GLSL);
   const n = S.MAX_LIGHTS_GLSL;
   const rel = new Float32Array(n * 4);
   const col = new Float32Array(n * 4);
   on.forEach((l, i) => {
-    rel.set([...lightOffset(l), emitterRadius(l.softness)], i * 4);
+    rel.set([...lightOffset(l), emitterRadius(l.softness)].map((v) => v * scale), i * 4);
     const c = kelvinLinear(l.kelvin);
     col.set([c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], i * 4);
   });

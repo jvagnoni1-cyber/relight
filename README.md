@@ -4,7 +4,7 @@ A lighting and exposure trainer for photography students. Open a photo, light it
 
 Open it in a browser: **https://jvagnoni1-cyber.github.io/relight/**
 
-All per-pixel work runs in WebGL2 shaders. Depth comes from Depth Anything V2 Small, which runs in the browser through ONNX Runtime Web.
+All per-pixel work runs in WebGL2 shaders. Everything that reads the photo also runs in the browser, so photos never leave the device.
 
 ![Relight screenshot](docs/screenshot.jpg)
 
@@ -22,55 +22,59 @@ npm run dev
 
 Open http://localhost:5173 and drop in a photo. `npm run build` produces a static site in `dist/`. Serve it with the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` headers if you want multi-threaded WASM inference (`vite preview` already sends them).
 
-### Depth model
+### Models
 
-On first use the app downloads `onnx-community/depth-anything-v2-small` from Hugging Face (`model.onnx`, 99 MB; an int8 variant is in the toolbar). It keeps the bytes in Cache Storage, and keeps each depth result in IndexedDB keyed by the image's SHA-256, so re-opening a photo is instant. It uses WebGPU when available, otherwise WASM; add `?ep=wasm` to force WASM.
+- **Depth:** `onnx-community/depth-anything-v2-small`, downloaded from Hugging Face on first use (`model.onnx`, 99 MB; an int8 variant is under *Fine-tuning*). The bytes are kept in Cache Storage, and each depth result in IndexedDB keyed by the image's SHA-256, so re-opening a photo is instant. It uses WebGPU when available, otherwise WASM; add `?ep=wasm` to force WASM.
+- **Subject:** EfficientDet-Lite0 (Apache-2.0, 7 MB, bundled in `src/assets`) through MediaPipe Tasks Vision (Apache-2.0). MediaPipe is pinned to 0.10.21 because a later version (1.5.0) contains a usage-logging address; the pinned one has none.
+- `?model=<url>` loads any Depth Anything ONNX export instead, e.g. a self-hosted copy. Fixed-size exports such as 518×518 are supported.
+- If the depth model can't be fetched, the app keeps working with a rough guess and says so. **Load depth map** accepts your own greyscale map (white = near).
 
-- `?model=<url>` loads any Depth Anything ONNX export instead, e.g. a self-hosted copy. Inputs and outputs are detected from the session, and fixed-size exports such as 518×518 are supported.
-- If the model can't be fetched, the app keeps working with a rough top-to-bottom depth guess and says so in the status bar. **Load depth map** accepts your own greyscale map (white = near).
+## How it reads a photo
+
+1. **Camera data** in the file (shutter, aperture, ISO, focal length) sets the dials to what the photo was really shot at.
+2. **Depth** is turned into real surface directions, so light wraps around a face or a car instead of only catching its outline.
+3. **Subject:** people, vehicles, boats, animals and so on are detected, then ranked by size, position and sharpness. The best one is lit and focused. The others appear as small dots you can tap.
+4. **Scale:** the subject's likely real size sets the distances, so lights sit 1.5 m from a person but about 10 m from a boat.
+5. **Existing light** is estimated and partly evened out, so your lights can reach areas that were in shadow. Windows, lamps and sky are left alone.
 
 ## Using it
 
-1. **Open photo.** Once depth is ready, the app picks a subject: the nearest solid thing near the centre. Click anywhere on the photo to choose a different one. The camera focuses there, and the lights are placed around it.
-2. **Lights.** There is one kind of light. Use **Three-point** for a classic key + fill + back setup, or add lights one at a time with **+ Key**, **+ Fill** and **+ Back**. Each light has:
-   - **Distance** from the subject. Light falls off with the inverse-square law, so moving a light twice as far gives it a quarter of the light.
-   - **Intensity**.
-   - **Softness**: the size of the light source. Small lights cast hard shadow edges, big ones soft edges.
-   - **Temperature** in kelvin: tungsten about 3200 K, daylight about 5600 K, shade about 7500 K.
-   - **Height** above or below the subject.
+1. **Open photo.** To light something else, tap a dot or click anywhere on the photo.
+2. **Pick a setup** (Three-point, Rembrandt, Butterfly, Split, Rim) or add **Key**, **Fill** and **Back** one at a time. Drag the lights on the photo or in the diagram.
+   - **Distance:** twice as far gives a quarter of the light.
+   - **Intensity**, in stops from the light's standard power.
+   - **Softness:** the size of the light. Small ones cast hard shadow edges, big ones soft.
+   - **Temperature** in kelvin, and **Height**.
 
-   The top-down **lighting diagram** shows the camera at the bottom and the subject in the middle. Drag a light to move it around the subject. The panel shows the **lighting ratio** (key + fill : fill) and how many stops brighter the key is than the fill.
-3. **Existing light.** This sets how much of the photo's original light to keep. Turn it down to light the subject mostly with your own lights.
-4. **Camera.**
-   - **Shutter speed**, **Aperture** and **ISO** work as on a real camera, starting from the photo's own exposure (by default 1/125, f/2.8, ISO 100; change this under *Advanced*).
-   - The meter shows the total in stops. Wider apertures also blur what's away from the focus point, and higher ISO adds noise.
+   With a key and a fill on, the panel shows the **lighting ratio**.
+3. **Light already in the photo:** turn it down so your own lights do the work.
+4. **Expose** with the strip under the photo. Shutter, aperture and ISO move in third stops, and the meter compares the result with the photo as shot. Wider apertures blur what is out of focus, and higher ISO adds noise.
+
+On a phone the photo stays on top, with Lights and Camera as tabs below it.
 
 | Action | How |
 |---|---|
-| Before/after | **B** or the toolbar button |
+| Before/after | **B** or **Compare** |
+| Show or hide the markers | **G** or **Guides** |
 | Undo/redo | Ctrl+Z / Ctrl+Shift+Z. A whole drag is one step |
 | Delete / duplicate the selected light | Del / Ctrl+D |
-| Save / load | **Save setup** writes your lights and camera settings as JSON. Loading it onto a different photo waits until you open the matching photo |
-| Export | **Export image** renders a full-resolution PNG |
+| Save / load a setup | The **⋯** menu. A setup is tied to its photo |
+| Export | Full-resolution PNG |
 
-**Advanced** has more settings:
-- What the photo was shot at, focal length, and whether the photo is all in focus.
-- Scene-depth calibration.
-- Debug views: depth, normals, added light only, and a focus map.
-- The depth model, with options to re-run it or load your own depth map.
+**Fine-tuning** holds shadow recovery, how the photo was shot, shape and depth settings, and views of what the app sees (shape, depth, focus, your lights only).
 
 ## Acceptance checks
 
-`tests/acceptance.cjs` drives the app in headless Chromium and measures each check numerically. Results from the last run, using SwiftShader WebGL and WASM inference, on two public sample photos:
+`tests/ui.cjs` checks the interface: dragging lights, undo, the exposure steppers, save and load, and the phone layout. `tests/acceptance.cjs` drives the app in headless Chromium and measures each check numerically. Results from the last run, using SwiftShader WebGL and WASM inference, on two public sample photos:
 
 | Check | Result |
 |---|---|
 | Lights off, exposure as shot, f/2.8 ≈ input | Full-res export vs. decoded JPEG: mean \|Δ\| 0.016/255, max 2 levels, 0 % of pixels off by more than 2 levels (filmic, Reinhard and linear curves) |
-| Moving a light shades the correct side | Light 90° left: left-facing surfaces +0.045, right-facing +0.0004. Light 90° right: reversed (+0.041 vs +0.001) |
+| Moving a light shades the correct side | Light 90° left: left-facing surfaces +0.0057, right-facing +0.0001. Light 90° right: reversed (+0.0094 vs +0.0002) |
 | One stop more exposure doubles linear brightness | Three-point-style lit scene with shadows: median ratio 2.001 (linear curve), 1.999 (filmic, scene-linear) |
 | f-stop brightness | vs f/2.8: f/1.4 ×4.00, f/2 ×2.00, f/8 ×0.125, f/22 ×0.0156 (ideal ×4, ×2, ×0.125, ×0.0156) |
 | f-stop depth of field | Focused on a car at 2.15 m, background sharpness: f/1.4 2.1 vs f/2.8 8.5 (= no DoF), focus plane unchanged (5.33 vs 5.34). All-in-focus source: f/1.4 2.2 < f/2.8 2.3 < f/8 2.9 < f/22 4.1 |
-| No console errors | 0 errors, 0 warnings |
+| No console errors | 0 errors |
 
 To run the checks:
 
@@ -82,8 +86,12 @@ npm i -D playwright && npx playwright install chromium
 ASSETS=/path/to/photos MODEL_URL=/models/your-model.onnx node tests/acceptance.cjs
 ```
 
+```bash
+ASSETS=/path/to/photos MODEL_URL=/models/your-model.onnx node tests/ui.cjs
+```
+
 `ASSETS` must contain `demo01.jpg` (a mostly sharp street scene) and `demo07.jpg` (a scene with a round object). These are the Depth Anything V2 repository's example images. Start the dev server first.
 
 ## Known limitations
 
-These are explained in PLAN.md. In short: shadows already in the photo stay because the photo is used as the surface colour (turn *Existing light* down to hide them); depth from one photo is approximate, so forms are smoother than in reality; shadows are traced only through what the camera sees, so they miss things behind or outside the frame; depth edges cause halos in shadows and bokeh; clipped highlights can't be recovered; and materials are guessed.
+PLAN.md explains these. In short: one photo can't fully separate a dark object from a dark area, so hard shadows already in the picture partly remain; pure black and blown-out areas hold nothing to recover; depth from one photo is approximate, so fine forms are smoother than in reality and outlines can show thin halos; shadows come only from what the camera sees; and every surface is treated as matt, so water, glass and metal react less realistically.

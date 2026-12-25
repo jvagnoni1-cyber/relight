@@ -1,83 +1,84 @@
 import { store, useStore } from '../state/store';
 import type { Camera, SceneSettings, ViewMode } from '../state/types';
-import { exposure, FSTOPS, fstopLabel, FULL_STOP_INDICES, ISO_VALUES, SHUTTERS, shutterLabel } from '../util/camera';
+import { exposure, FSTOPS, fstopLabel, ISO_VALUES, isoIndex, SHUTTERS, shutterIndex, shutterLabel } from '../util/camera';
 import { loadDepthMapFile, modelId, runDepth, setModel } from '../engine';
 import { MODELS } from '../depth/depthModel';
-import { Section, Select, Slider, Toggle } from './controls';
+import { FileButton, Select, Slider, Switch } from './controls';
+import { Icon } from './icons';
 
-const signed = (v: number, d = 1) => (Math.abs(v) < 0.005 ? '±0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(d));
+/** Stops as photographers say them: thirds, not decimals. */
+export function thirds(v: number) {
+  const t = Math.round(v * 3);
+  if (t === 0) return '0';
+  const n = Math.floor(Math.abs(t) / 3);
+  const f = ['', '⅓', '⅔'][Math.abs(t) % 3];
+  return (t > 0 ? '+' : '−') + (n || !f ? n : '') + f;
+}
 
-export function CameraPanel() {
-  const { doc } = useStore();
-  const c = doc.camera;
-  const upd = (patch: Partial<Camera>, key: string) => store.updateCamera(patch, 'cam:' + key);
-  const e = exposure(c);
-  const shutterIdx = c.shotShutterIndex + c.shutterStops;
-  const isoIdx = ISO_VALUES.indexOf(c.iso);
-  const meter = Math.max(-1, Math.min(1, e.totalStops / 3));
-  const verdict = Math.abs(e.totalStops) < 0.34 ? 'as shot' : e.totalStops > 0 ? 'brighter' : 'darker';
-
+function Dial(p: { name: string; value: string; stops: number; index: number; max: number; less: string; more: string; note: string; onIndex: (i: number) => void }) {
+  const set = (i: number) => p.onIndex(Math.max(0, Math.min(p.max, i)));
   return (
-    <Section title="Camera">
-      <div className="readout">
-        <div className="big">
-          {signed(e.totalStops)} stops <span className="dim">{verdict}</span>
-        </div>
-        <div className="meter">
-          {[-3, -2, -1, 0, 1, 2, 3].map((t) => (
-            <span key={t} className="tick" style={{ left: `${50 + (t / 3) * 50}%` }}>{t > 0 ? '+' + t : t}</span>
-          ))}
-          <div className="needle" style={{ left: `${50 + meter * 50}%`, background: Math.abs(e.totalStops) > 2 ? '#f87' : '#8cf' }} />
-        </div>
-        <div className="parts">
-          <span>{shutterLabel(shutterIdx)} <b>{signed(e.shutterStops)}</b></span>
-          <span>{fstopLabel(c.fstopIndex)} <b>{signed(e.apertureStops)}</b></span>
-          <span>ISO {c.iso} <b>{signed(e.isoStops)}</b></span>
-        </div>
+    <div className="dial" title={p.note}>
+      <div className="dial-head">
+        <span>{p.name}</span>
+        <span className="delta" aria-label="Change in stops">{Math.abs(p.stops) > 0.1 ? thirds(p.stops) : ''}</span>
       </div>
+      <div className="dial-row">
+        <button className="iconly" aria-label={p.less} title={p.less} disabled={p.index <= 0} onClick={() => { set(p.index - 1); }}><Icon name="minus" /></button>
+        <output>{p.value}</output>
+        <button className="iconly" aria-label={p.more} title={p.more} disabled={p.index >= p.max} onClick={() => { set(p.index + 1); }}><Icon name="plus" /></button>
+      </div>
+      <input
+        type="range" min={0} max={p.max} step={1} value={p.index} aria-label={p.name} aria-valuetext={p.value}
+        style={{ '--fill': `${(p.index / p.max) * 100}%` } as React.CSSProperties}
+        onPointerDown={() => store.setUI({ interacting: true })}
+        onPointerUp={() => { store.commit(); store.setUI({ interacting: false }); }}
+        onPointerCancel={() => store.setUI({ interacting: false })}
+        onKeyUp={() => store.commit()}
+        onChange={(e) => set(+e.target.value)}
+      />
+    </div>
+  );
+}
 
-      <Slider
-        label="Shutter speed"
-        value={shutterIdx}
-        min={0}
-        max={SHUTTERS.length - 1}
-        step={1}
-        def={c.shotShutterIndex}
-        format={(v) => shutterLabel(v)}
-        title="Longer shutter = more light. Each step is one stop (double or half)."
-        ticks={SHUTTERS.map((s, i) => ({ value: i, label: i % 2 === 0 ? s : '' })).filter((t) => t.label)}
-        onChange={(v) => upd({ shutterStops: v - c.shotShutterIndex }, 'shutter')}
-      />
-      <Slider
-        label="Aperture"
-        value={c.fstopIndex}
-        min={0}
-        max={FSTOPS.length - 1}
-        step={1}
-        def={c.baseFstopIndex}
-        format={(v) => fstopLabel(v)}
-        title="Smaller f-number = wider opening: more light and a blurrier background. Each full stop halves the light."
-        ticks={FULL_STOP_INDICES.map((i) => ({ value: i, label: FSTOPS[i].label }))}
-        onChange={(v) => upd({ fstopIndex: v }, 'fstop')}
-      />
-      <Slider
-        label="ISO"
-        value={Math.max(0, isoIdx)}
-        min={0}
-        max={ISO_VALUES.length - 1}
-        step={1}
-        def={ISO_VALUES.indexOf(c.shotIso)}
-        format={(v) => String(ISO_VALUES[v])}
-        title="Sensor gain: each doubling is one stop brighter, and adds noise"
-        ticks={ISO_VALUES.map((v, i) => ({ value: i, label: i % 2 === 1 ? String(v) : '' })).filter((t) => t.label)}
-        onChange={(v) => upd({ iso: ISO_VALUES[v] }, 'iso')}
-      />
-      <div className="row2">
-        <Toggle label="Depth of field" checked={c.dof} onChange={(v) => upd({ dof: v }, 'dof')} />
-        <Toggle label="Noise" checked={c.grain} onChange={(v) => upd({ grain: v }, 'grain')} />
+/** The camera, laid out like the information strip on a real one: three dials and a light meter. */
+export function CameraBar() {
+  const { doc, ui } = useStore();
+  const c = doc.camera;
+  const e = exposure(c);
+  const upd = (patch: Partial<Camera>, key: string) => store.updateCamera(patch, 'cam:' + key);
+  const si = shutterIndex(c);
+  const off = Math.abs(e.totalStops) > 3.05;
+  const needle = 50 + (Math.max(-3, Math.min(3, e.totalStops)) / 3) * 50;
+  const changed = c.shutterStops !== 0 || c.fstopIndex !== c.baseFstopIndex || c.iso !== c.shotIso;
+  const s = ui.shot;
+  const known = s && (s.shutter || s.fnumber || s.iso);
+  return (
+    <section className="camera" aria-label="Camera exposure">
+      <Dial name="Shutter" value={shutterLabel(si)} stops={e.shutterStops} index={si} max={SHUTTERS.length - 1} less="Faster shutter, darker" more="Slower shutter, brighter"
+        note="How long light is collected. Movement blur is not simulated." onIndex={(i) => upd({ shutterStops: (i - c.shotShutterIndex) / 3 }, 'shutter')} />
+      <Dial name="Aperture" value={fstopLabel(c.fstopIndex)} stops={e.apertureStops} index={c.fstopIndex} max={FSTOPS.length - 1} less="Wider aperture, brighter, blurrier background" more="Narrower aperture, darker"
+        note="A lower number lets in more light and blurs what is out of focus." onIndex={(i) => upd({ fstopIndex: i }, 'fstop')} />
+      <Dial name="ISO" value={String(c.iso)} stops={e.isoStops} index={isoIndex(c.iso)} max={ISO_VALUES.length - 1} less="Lower ISO, darker, cleaner" more="Higher ISO, brighter, noisier"
+        note="Amplifies the signal: brighter, but noisier." onIndex={(i) => upd({ iso: ISO_VALUES[i] }, 'iso')} />
+      <div className="meter">
+        <div className="dial-head">
+          <span>Exposure</span>
+          {changed && <button className="link" onClick={() => { store.updateCamera({ shutterStops: 0, fstopIndex: c.baseFstopIndex, iso: c.shotIso }); }}>Reset</button>}
+        </div>
+        <div className="scale" role="meter" aria-label="Exposure compared with the photo as shot" aria-valuemin={-3} aria-valuemax={3} aria-valuenow={+Math.max(-3, Math.min(3, e.totalStops)).toFixed(1)} aria-valuetext={`${e.totalStops.toFixed(1)} stops`}>
+          {Array.from({ length: 19 }, (_, i) => <i key={i} className={i % 3 === 0 ? 'full' : ''} style={{ left: `${(i / 18) * 100}%` }} />)}
+          <b className={off ? 'off' : ''} style={{ left: `${needle}%` }} />
+        </div>
+        <div className="scale-nums" aria-hidden="true"><span>−3</span><span>−2</span><span>−1</span><span>0</span><span>+1</span><span>+2</span><span>+3</span></div>
+        <p>{Math.abs(e.totalStops) < 0.1 ? 'Same brightness as shot' : `${thirds(e.totalStops)} ${Math.abs(e.totalStops) < 1.2 ? 'stop' : 'stops'} ${e.totalStops > 0 ? 'brighter' : 'darker'}`}</p>
       </div>
-      <p className="hint">Click the photo to set the subject: the camera focuses there and the lights aim at it.</p>
-    </Section>
+      <p className="shot">
+        {known
+          ? `From the file: ${[s.camera, s.focal && `${Math.round(s.focal)} mm`, shutterLabel(c.shotShutterIndex), fstopLabel(c.baseFstopIndex), `ISO ${c.shotIso}`].filter(Boolean).join(' · ')}`
+          : `This file has no camera data, so it starts from ${shutterLabel(c.shotShutterIndex)}, ${fstopLabel(c.baseFstopIndex)}, ISO ${c.shotIso}. You can change that under Fine-tuning.`}
+      </p>
+    </section>
   );
 }
 
@@ -88,54 +89,47 @@ export function AdvancedPanel() {
   const cam = (patch: Partial<Camera>, key: string) => store.updateCamera(patch, 'cam:' + key);
   const sc = (patch: Partial<SceneSettings>, key: string) => store.updateScene(patch, 'scene:' + key);
   return (
-    <Section title="Advanced">
-      <details>
-        <summary>Photo &amp; lens</summary>
-        <p className="hint">What the photo was shot at. These settings reproduce it exactly.</p>
-        <Select label="Shutter" value={c.shotShutterIndex} options={SHUTTERS.map((v, i) => ({ value: i, label: v }))} onChange={(v) => cam({ shotShutterIndex: v }, 'shots')} />
-        <Select label="Aperture" value={c.baseFstopIndex} options={FSTOPS.map((f, i) => ({ value: i, label: 'f/' + f.label }))} onChange={(v) => cam({ baseFstopIndex: v }, 'shotf')} />
-        <Select label="ISO" value={c.shotIso} options={ISO_VALUES.map((v) => ({ value: v, label: String(v) }))} onChange={(v) => cam({ shotIso: v, iso: v }, 'shotiso')} />
-        <Slider label="Focal length" value={c.focalLength} min={14} max={200} step={1} def={50} format={(v) => `${v} mm`} onChange={(v) => cam({ focalLength: v }, 'focal')} />
-        <Toggle
-          label="Photo is all in focus (phone)"
-          checked={c.sourceAllInFocus}
-          onChange={(v) => cam({ sourceAllInFocus: v }, 'allfocus')}
-          title="On: any aperture can add blur. Off: only apertures wider than the one shot at add blur."
-        />
-      </details>
-      <details>
-        <summary>Scene depth</summary>
-        <p className="hint">The depth map is relative. Set real distances so light falloff and blur are believable.</p>
-        <Slider label="Nearest thing" value={c.nearDistance} min={0.2} max={20} step={0.05} def={1} format={(v) => `${v.toFixed(2)} m`} onChange={(v) => cam({ nearDistance: Math.min(v, c.farDistance - 0.1) }, 'near')} />
-        <Slider label="Farthest thing" value={c.farDistance} min={1} max={500} step={0.5} def={15} format={(v) => `${v.toFixed(0)} m`} onChange={(v) => cam({ farDistance: Math.max(v, c.nearDistance + 0.1) }, 'far')} />
-        <Slider label="Shape strength" value={s.relief} min={0} max={1} step={0.01} def={0.25} title="How strongly the depth map shapes the light" onChange={(v) => sc({ relief: v }, 'relief')} />
-        <Slider label="Shape smoothing" value={s.normalSmoothing} min={0} max={4} step={0.05} def={1.5} onChange={(v) => sc({ normalSmoothing: v }, 'nsmooth')} />
-        <Slider label="Surface detail" value={s.detail} min={0} max={2} step={0.01} def={0.5} title="Fine texture from the photo catches the light" onChange={(v) => sc({ detail: v }, 'detail')} />
-        <Slider label="Object thickness" value={s.shadowThickness} min={0.02} max={1} step={0.01} def={0.25} title="How deep objects are assumed to be for shadows (fraction of subject distance)" onChange={(v) => sc({ shadowThickness: v }, 'thick')} />
-      </details>
-      <details>
-        <summary>Depth map &amp; view</summary>
-        <Select<ViewMode>
-          label="Show"
-          value={ui.view}
-          options={[
-            { value: 'final', label: 'Photo' },
-            { value: 'shading', label: 'Added light only' },
-            { value: 'depth', label: 'Depth map' },
-            { value: 'normals', label: 'Surface directions' },
-            { value: 'focus', label: 'Focus map' },
-          ]}
-          onChange={(v) => store.setUI({ view: v })}
-        />
-        <Select label="Model" value={modelId} options={MODELS.map((m) => ({ value: m.id, label: m.label }))} onChange={setModel} />
-        <div className="btn-row small">
-          <button onClick={() => runDepth(true)} disabled={!ui.image}>Re-run depth</button>
-          <label className={'button' + (ui.image ? '' : ' disabled')} title="Your own greyscale depth map, white = near">
-            Load depth map
-            <input type="file" accept="image/*" hidden disabled={!ui.image} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void loadDepthMapFile(f, false); }} />
-          </label>
-        </div>
-      </details>
-    </Section>
+    <details className="advanced">
+      <summary>Fine-tuning</summary>
+
+      <h3>Effects</h3>
+      <Switch label="Lights cast shadows" checked={s.shadows} onChange={(v) => sc({ shadows: v }, 'shadows')} />
+      <Switch label="Aperture blurs the background" checked={c.dof} onChange={(v) => cam({ dof: v }, 'dof')} />
+      <Switch label="High ISO adds noise" checked={c.grain} onChange={(v) => cam({ grain: v }, 'grain')} />
+      <Slider label="Shadow recovery" value={s.recover} min={0} max={1} step={0.01} def={0.35} format={(v) => `${Math.round(v * 100)}%`}
+        note="How much your lights can bring out of areas that were dark." onChange={(v) => sc({ recover: v }, 'recover')} />
+
+      <h3>How it was shot</h3>
+      <Select label="Shutter" value={c.shotShutterIndex} options={SHUTTERS.map((v, i) => ({ value: i, label: v }))} onChange={(v) => cam({ shotShutterIndex: v }, 'shots')} />
+      <Select label="Aperture" value={c.baseFstopIndex} options={FSTOPS.map((f, i) => ({ value: i, label: 'f/' + f.label }))} onChange={(v) => cam({ baseFstopIndex: v, fstopIndex: c.fstopIndex === c.baseFstopIndex ? v : c.fstopIndex }, 'shotf')} />
+      <Select label="ISO" value={c.shotIso} options={ISO_VALUES.map((v) => ({ value: v, label: String(v) }))} onChange={(v) => cam({ shotIso: v, iso: c.iso === c.shotIso ? v : c.iso }, 'shotiso')} />
+      <Slider label="Focal length" value={c.focalLength} min={14} max={200} step={1} def={ui.shot?.focal ? Math.round(ui.shot.focal) : 50} format={(v) => `${v} mm`} onChange={(v) => cam({ focalLength: v }, 'focal')} />
+      <Switch label="Everything in the photo is sharp" title="For phone photos: lets any aperture add blur" checked={c.sourceAllInFocus} onChange={(v) => cam({ sourceAllInFocus: v }, 'allfocus')} />
+
+      <h3>Shape and depth</h3>
+      <Slider label="Shape strength" value={s.relief} min={0} max={1.5} step={0.01} def={0.65} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => sc({ relief: v }, 'relief')} />
+      <Slider label="Surface texture" value={s.detail} min={0} max={2} step={0.01} def={0.5} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => sc({ detail: v }, 'detail')} />
+      <Slider label="Nearest point" value={c.nearDistance} min={0.2} max={50} step={0.05} format={(v) => `${v.toFixed(1)} m`} onChange={(v) => cam({ nearDistance: Math.min(v, c.farDistance - 0.1) }, 'near')} />
+      <Slider label="Farthest point" value={c.farDistance} min={1} max={1000} step={0.5} format={(v) => `${v.toFixed(0)} m`} onChange={(v) => cam({ farDistance: Math.max(v, c.nearDistance + 0.1) }, 'far')} />
+
+      <h3>What the app sees</h3>
+      <Select<ViewMode>
+        label="Show" value={ui.view}
+        options={[
+          { value: 'final', label: 'Finished photo' },
+          { value: 'shading', label: 'Your lights only' },
+          { value: 'surface', label: 'Surfaces, evenly lit' },
+          { value: 'normals', label: 'Shape' },
+          { value: 'depth', label: 'Depth' },
+          { value: 'focus', label: 'Focus' },
+        ]}
+        onChange={(v) => store.setUI({ view: v })}
+      />
+      <Select label="Depth model" value={modelId} options={MODELS.map((m) => ({ value: m.id, label: m.label }))} onChange={setModel} />
+      <div className="btn-row">
+        <button onClick={() => runDepth(true)} disabled={!ui.image}>Read depth again</button>
+        <FileButton label="Load depth map" accept="image/*" disabled={!ui.image} onFile={(f) => void loadDepthMapFile(f, false)} />
+      </div>
+    </details>
   );
 }
