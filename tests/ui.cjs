@@ -91,6 +91,17 @@ const QUERY = '?ep=wasm&px=300000' + (process.env.MODEL_URL ? '&model=' + encode
   check('Setups from the previous version still load', v2.camera.shotShutterIndex === 18 && v2.scene.lightScale > 0 && v2.scene.recover >= 0);
   fs.unlinkSync(file);
 
+  // Small laptop: every main control on screen without scrolling
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.getByRole('button', { name: 'Three-point' }).click();
+  const foot = await page.locator('.existing').boundingBox();
+  check('Laptop: main light controls fit without scrolling', foot.y + foot.height <= 720, `${Math.round(foot.y + foot.height)} of 720 px`);
+  await page.locator('.advanced summary').click();
+  await page.getByRole('switch', { name: 'Water mirrors light away' }).evaluate((e) => e.click());
+  check('Water can be marked by hand', !!(await doc()).scene.water);
+  await page.keyboard.press('Control+z');
+  await page.locator('.advanced summary').click();
+
   // Phone
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);

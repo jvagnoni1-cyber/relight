@@ -219,3 +219,21 @@ select { background: var(--raised); border: 0; border-radius: var(--r); padding:
   input[type='range']::-moz-range-thumb { width: 22px; height: 22px; }
   .reset { width: 34px; min-height: 30px; }
 }
+
+/* ---- laptops: tighten the light panel so the main controls fit without scrolling ---- */
+@media (min-width: 821px) and (max-height: 840px) {
+  .sidebar { padding-top: 8px; }
+  .lights { gap: 7px; }
+  .setups { gap: 4px; }
+  .setups button { min-height: 26px; padding: 0 8px; font-size: 12.5px; }
+  .diagram { max-height: 132px; }
+  .diagram .ring-label { font-size: 13.5px; }
+  .diagram .plan-light text { font-size: 15px; }
+  .tabs button { min-height: 28px; }
+  .editor { gap: 1px; }
+  .editor-head { min-height: 28px; }
+  .editor input[type='range'], .existing input[type='range'] { height: 18px; }
+  .existing { padding-top: 5px; }
+  .advanced { margin-top: 6px; }
+  .advanced > summary { padding: 7px 0; }
+}

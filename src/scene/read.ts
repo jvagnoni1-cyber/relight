@@ -120,6 +120,26 @@ export function readCandidates(g: Grid, found: Detection[]): Candidate[] {
   return out;
 }
 
+/** Boats float: if there is one, the surface just below the best of them is water. */
+export function findWater(found: Detection[]): { u: number; v: number } | null {
+  const b = found.filter((d) => d.name === 'boat').sort((x, y) => y.score * y.w - x.score * x.w)[0];
+  return b ? { u: +(b.x + b.w / 2).toFixed(3), v: +Math.min(0.98, b.y + b.h + Math.max(0.015, b.h * 0.35)).toFixed(3) } : null;
+}
+
+/** Pure black around a point: nothing was recorded there, so light has nothing to show. */
+export function isBlack(g: Grid, u: number, v: number): boolean {
+  const ci = Math.floor(u * g.cols), cj = Math.floor(v * g.rows);
+  let s = 0, n = 0;
+  for (let j = Math.max(0, cj - 1); j <= Math.min(g.rows - 1, cj + 1); j++)
+    for (let i = Math.max(0, ci - 1); i <= Math.min(g.cols - 1, ci + 1); i++, n++) s += g.data[(j * g.cols + i) * 4];
+  return s / Math.max(1, n) < 0.002;
+}
+export function blackShare(g: Grid): number {
+  let n = 0;
+  for (let i = 0; i < g.data.length; i += 4) if (g.data[i] < 0.002) n++;
+  return (n * 4) / g.data.length;
+}
+
 /**
  * Depth maps are relative. Knowing roughly how big the subject is and how much of the frame it fills gives its
  * real distance, which fixes the scale of everything else.

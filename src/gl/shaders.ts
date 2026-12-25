@@ -418,6 +418,7 @@ uniform sampler2D uNormal;
 uniform sampler2D uIllum;
 uniform sampler2D uLight;
 uniform float uAmbient;
+uniform vec2 uWater;       // a point on open water, or negative
 uniform float uRecover;    // 0 = photo as is, 1 = fully even out the existing light
 uniform float uDeband;
 uniform int uCurve;
@@ -474,12 +475,15 @@ vec3 deband(vec2 uv, vec3 c, float jitter) {
 }
 
 // Average the shadow noise over neighbours on the same surface, relative to the unshadowed light there.
+// Along outlines the depth map is a pixel or two off, so there the photo's own colours decide which side a pixel is on.
 vec3 lightAt(vec2 uv) {
   ivec2 p = ivec2(gl_FragCoord.xy), hi = ivec2(uRes) - 1;
   vec4 own = texelFetch(uLight, p, 0);
   vec4 g = texelFetch(uNormal, p, 0);
   vec3 acc = vec3(0.0), near = vec3(0.0);
   float open = 0.0, same = 0.0, close = 0.0;
+  vec3 c0 = sqrt(texelFetch(uPhoto, p, 0).rgb), side = vec3(0.0);
+  float sw = 0.0, jump = 0.0;
   for (int j = -3; j <= 3; j++) for (int i = -3; i <= 3; i++) {
     ivec2 q = clamp(p + ivec2(i, j), ivec2(0), hi);
     vec4 h = texelFetch(uNormal, q, 0);
@@ -490,10 +494,26 @@ vec3 lightAt(vec2 uv) {
     open += t.a * k;
     near += t.rgb * kd;
     same += k; close += kd;
+    vec3 dc = sqrt(texelFetch(uPhoto, q, 0).rgb) - c0;
+    float kc = exp(-float(i * i + j * j) / 9.0 - dot(dc, dc) / 0.008);
+    side += t.rgb * kc; sw += kc;
+    if (abs(i) < 3 && abs(j) < 3) jump = max(jump, abs(h.w - g.w) / min(h.w, g.w));
   }
   vec3 e = open > 1e-6 ? acc / open * own.a : own.rgb;
   // A pixel that agrees with almost none of its neighbours is a misread outline, not a surface: use theirs.
-  return mix(near / close, e, smoothstep(0.15, 0.45, same / close));
+  e = mix(near / close, e, smoothstep(0.15, 0.45, same / close));
+  return mix(e, side / sw, smoothstep(0.03, 0.10, jump));
+}
+
+// How much this pixel belongs to the water: same tilt as the water point, and level with it.
+float waterAt(vec2 uv, vec3 N) {
+  if (uWater.x < 0.0) return 0.0;
+  vec3 W = vec3(0.0);
+  for (int i = 0; i < 9; i++) W += texture(uNormal, uWater + vec2(float(i % 3 - 1) * 0.02, float(i / 3) * 0.006)).xyz;
+  W = normalize(W);
+  vec3 P = unproject(uv, zOf(nearness(uv, 0.0))), Q = unproject(uWater, zOf(nearness(uWater, 2.0)));
+  float off = abs(dot(P - Q, vec3(W.xy, -W.z))) / max(P.z, Q.z);
+  return smoothstep(0.80, 0.93, dot(N, W)) * (1.0 - smoothstep(0.12, 0.25, off));
 }
 
 void main() {
@@ -503,7 +523,7 @@ void main() {
   if (uView == 2) { outColor = vec4(srgbDecode(N * vec3(0.5, -0.5, 0.5) + 0.5), 1.0); return; }
   vec3 base = surface(uv, photo);
   if (uView == 6) { outColor = vec4(base, 1.0); return; }
-  vec3 E = lightAt(uv);
+  vec3 E = lightAt(uv) * (1.0 - 0.92 * waterAt(uv, N));
   if (uView == 4) { outColor = vec4(E * 0.35, 1.0); return; }
   vec3 scene = toneInv(uDeband > 0.5 ? deband(uv, photo, ign(gl_FragCoord.xy)) : photo, uCurve);
   // Windows, lamps and open sky send out light of their own; a studio light does not brighten them.

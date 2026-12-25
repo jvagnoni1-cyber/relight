@@ -44,6 +44,7 @@ export interface SceneSettings {
   recover: number; // how much of the photo's own light is evened out before new light is added, 0..1
   shadows: boolean;
   shadowThickness: number; // how deep objects are assumed to be, as a fraction of subject distance
+  water: { u: number; v: number } | null; // a point on open water, which mirrors light away instead of catching it
   relief: number; // shape strength: 1 = as measured from depth
   normalSmoothing: number;
   detail: number; // fine surface detail from the photo's texture

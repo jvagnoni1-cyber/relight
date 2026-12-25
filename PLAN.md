@@ -85,5 +85,5 @@ The rendering was reworked to stop the "milky" look:
 - **Depth edges** (hair, foliage, glass) are soft and slightly misaligned. They show as halos in DoF (a sharp fringe around blurred hair) and as shadow leaks.
 - **Occlusion in DoF.** Nothing exists behind a foreground object. Blurring a foreground edge smears its own colour outward and cannot reveal the background behind it.
 - **Clipped highlights** are unrecoverable. Less exposure turns blown sky into flat grey, and more exposure on an 8-bit JPEG lifts shadow noise and banding.
-- **Materials are unknown.** Everything is treated as matt. Water, glass, metal and mirrors are wrong.
+- **Materials are unknown.** Everything but water is treated as matt. Glass, metal and mirrors are wrong, and water shows no glints from the added lights.
 - **ISO** is a simulation (gain plus signal-dependent grain), not a sensor model.

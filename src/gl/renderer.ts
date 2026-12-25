@@ -433,7 +433,7 @@ export class Renderer {
       drawTo(gl, set.light);
       set.keys.light = kLight;
     }
-    const kLit = `${kLight}|${JSON.stringify([sc.ambient, sc.recover, sc.toneCurve, lightView, changed])}`;
+    const kLit = `${kLight}|${JSON.stringify([sc.ambient, sc.recover, sc.water, sc.toneCurve, lightView, changed])}`;
     if (set.keys.lit !== kLit) {
       geo(this.p.compose.use())
         .tex('uPhoto', set.photo.tex)
@@ -442,6 +442,7 @@ export class Renderer {
         .tex('uLight', set.light.tex)
         .f('uAmbient', sc.ambient)
         .f('uRecover', sc.recover)
+        .f('uWater', sc.water ? [sc.water.u, sc.water.v] : [-1, -1])
         .f('uDeband', changed ? 1 : 0)
         .i('uCurve', CURVE_CODES[sc.toneCurve])
         .i('uView', VIEW_CODES[lightView]);

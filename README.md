@@ -35,7 +35,8 @@ Open http://localhost:5173 and drop in a photo. `npm run build` produces a stati
 2. **Depth** is turned into real surface directions, so light wraps around a face or a car instead of only catching its outline.
 3. **Subject:** people, vehicles, boats, animals and so on are detected, then ranked by size, position and sharpness. The best one is lit and focused. The others appear as small dots you can tap.
 4. **Scale:** the subject's likely real size sets the distances, so lights sit 1.5 m from a person but about 10 m from a boat.
-5. **Existing light** is estimated and partly evened out, so your lights can reach areas that were in shadow. Windows, lamps and sky are left alone.
+5. **Existing light** is estimated and partly evened out, so your lights can reach areas that were in shadow. Windows, lamps and sky are left alone. Water under a boat mirrors light away instead of glowing (for other photos, switch it on under *Fine-tuning*).
+6. **Pure black** areas hold no detail to light, so the app tells you when a photo or the spot you pick is one.
 
 ## Using it
 
@@ -94,4 +95,4 @@ ASSETS=/path/to/photos MODEL_URL=/models/your-model.onnx node tests/ui.cjs
 
 ## Known limitations
 
-PLAN.md explains these. In short: one photo can't fully separate a dark object from a dark area, so hard shadows already in the picture partly remain; pure black and blown-out areas hold nothing to recover; depth from one photo is approximate, so fine forms are smoother than in reality and outlines can show thin halos; shadows come only from what the camera sees; and every surface is treated as matt, so water, glass and metal react less realistically.
+PLAN.md explains these. In short: one photo can't fully separate a dark object from a dark area, so hard shadows already in the picture partly remain; pure black and blown-out areas hold nothing to recover; depth from one photo is approximate, so fine forms are smoother than in reality and very fine edges such as hair can be slightly off; shadows come only from what the camera sees; and every surface is treated as matt, so glass and metal react less realistically.

@@ -25,6 +25,7 @@ export const defaultScene = (): SceneSettings => ({
   recover: 0.35,
   shadows: true,
   shadowThickness: 0.25,
+  water: null,
   relief: 0.65,
   normalSmoothing: 1,
   detail: 0.5,

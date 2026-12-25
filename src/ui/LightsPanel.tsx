@@ -44,7 +44,7 @@ function Diagram({ lights, selectedId, scale }: { lights: Light[]; selectedId: s
       {[1, 2, 4].map((m) => (
         <g key={m}>
           <circle cx={CX} cy={CY} r={rOf(m)} className="ring" />
-          {m !== 2 && <text x={CX - rOf(m) - 4} y={CY + 3} className="ring-label" style={{ textAnchor: 'end' }}>{+(m * scale).toFixed(1)} m</text>}
+          {m !== 2 && <text x={CX - rOf(m) - 4} y={m === 1 ? CY + 3 : CY - 14} className="ring-label" style={{ textAnchor: 'end' }}>{+(m * scale).toFixed(1)} m</text>}
         </g>
       ))}
       <g transform={`translate(${CX},${H - 14})`} className="cam">

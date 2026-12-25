@@ -8,7 +8,7 @@ import { getCachedDepth, putCachedDepth } from './depth/depthCache';
 import { fstopFromNumber, ISO_VALUES, isoIndex, nearnessToMetres, shutterFromSeconds } from './util/camera';
 import { readShot } from './scene/exif';
 import { detect, type Detection } from './scene/detect';
-import { calibrate, readCandidates } from './scene/read';
+import { blackShare, calibrate, findWater, isBlack, readCandidates, type Grid } from './scene/read';
 
 let renderer: Renderer | null = null;
 let pendingProject: ProjectFile | null = null;
@@ -34,6 +34,7 @@ const setDepth = (d: DepthStatus) => {
 
 /** Set by opening a new photo: once its depth is known, the subject and scale are worked out automatically. */
 let autoSubject = false;
+let lastGrid: Grid | null = null;
 let detections: Promise<Detection[]> = Promise.resolve([]);
 
 const round3 = (v: number) => +v.toFixed(3);
@@ -49,9 +50,16 @@ async function pickSubject() {
   if (store.ui.image?.hash !== hash) return;
   const grid = r.analyse(40);
   if (!grid) return;
+  lastGrid = grid;
   const candidates = readCandidates(grid, found);
+  store.replaceDoc({ ...store.doc, scene: { ...store.doc.scene, water: findWater(found) } }, true);
   store.setUI({ candidates });
   if (candidates[0]) chooseSubject(candidates[0], true);
+  if (blackShare(grid) > 0.3) store.setUI({ toast: "Large parts of this photo are pure black. Lights can't bring out detail the camera didn't record." });
+}
+
+function warnIfBlack(u: number, v: number) {
+  if (lastGrid && isBlack(lastGrid, u, v)) store.setUI({ toast: 'This spot is pure black in the photo, so there is almost nothing to light. Try a brighter one.' });
 }
 
 /** Make a detected object the subject. `fresh` = part of opening a photo, so it is not an undo step. */
@@ -68,7 +76,10 @@ export function chooseSubject(c: Candidate, fresh = false) {
     scene: { ...d.scene, subject: { u: round3(c.u), v: round3(c.v) }, lightScale: c.scale },
   };
   if (fresh) store.replaceDoc(next, true);
-  else store.update(() => next);
+  else {
+    store.update(() => next);
+    warnIfBlack(c.u, c.v);
+  }
 }
 
 /** The camera as it was when the photo was taken: from the file if it says, else common defaults. */
@@ -95,6 +106,7 @@ export async function openImageFile(file: File | Blob, name = (file as File).nam
     const info = { name, hash, width: bitmap.width, height: bitmap.height };
     const keep = store.ui.image != null; // keep lights/camera when swapping photos
     autoSubject = true;
+    lastGrid = null;
     if (pendingProject && pendingProject.image.hash === hash) {
       applyProject(pendingProject);
       pendingProject = null;
@@ -195,6 +207,7 @@ export function focusAt(u: number, v: number): number | null {
     scene: { ...d.scene, subject: { u: +u.toFixed(4), v: +v.toFixed(4) } },
   }));
   store.commit();
+  warnIfBlack(u, v);
   return focusDistance;
 }
 
