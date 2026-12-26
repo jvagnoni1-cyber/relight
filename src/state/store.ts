@@ -62,6 +62,7 @@ const defaultUI = (): UIState => ({
   guides: true,
   panel: 'light',
   toast: null,
+  samples: false,
   busy: null,
 });
 

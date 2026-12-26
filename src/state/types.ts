@@ -107,6 +107,7 @@ export interface UIState {
   guides: boolean; // markers over the photo
   panel: 'light' | 'camera'; // which panel a small screen shows
   toast: string | null;
+  samples: boolean; // the sample photo picker is open
   busy: string | null;
 }
 

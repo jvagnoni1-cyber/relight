@@ -22,7 +22,8 @@ export function Toolbar() {
             <Icon name="guides" /><span>Guides</span>
           </button>
           <span className="grow" />
-          <Menu label="Save or load a lighting setup">
+          <Menu label="Sample photos and lighting setups">
+            <button onClick={() => store.setUI({ samples: true })}>Sample photos</button>
             <button onClick={saveProject}>Save setup</button>
             <FileButton label="Load setup" accept=".json,application/json" onFile={loadProjectFile} />
           </Menu>

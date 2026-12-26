@@ -4,6 +4,7 @@ import type { Light } from '../state/types';
 import { kelvinSwatch } from '../util/color';
 import { attachCanvas, chooseSubject, focusAt, openImageFile } from '../engine';
 import { FileButton } from './controls';
+import { SampleDialog, SampleGrid } from './Samples';
 
 const DEG = Math.PI / 180;
 
@@ -89,13 +90,15 @@ export function Viewport() {
       }}
     >
       <canvas ref={canvasRef} className="photo" style={{ left: rect.left, top: rect.top, width: rect.w, height: rect.h, visibility: img ? 'visible' : 'hidden' }} />
+      {img && ui.samples && <SampleDialog />}
       {error && <div className="empty"><p>This browser can't run the lighting engine.</p><p className="dim">{error}</p></div>}
       {!img && !error && (
         <div className="empty">
           <h1>Relight a photo</h1>
-          <p>Add key, fill and back lights to a picture you already took, then expose it like a camera.</p>
-          <FileButton className="primary big" label="Open photo" icon="open" accept="image/*" onFile={(f) => openImageFile(f)} />
-          <p className="dim">Photos stay on your device.</p>
+          <p>Add key, fill and back lights, then expose it like a camera. Pick a photo to start.</p>
+          <SampleGrid />
+          <FileButton className="big" label="Use your own photo" icon="open" accept="image/*" onFile={(f) => openImageFile(f)} />
+          <p className="dim">Your own photos stay on your device.</p>
         </div>
       )}
       {img && (

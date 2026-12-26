@@ -40,7 +40,7 @@ Open http://localhost:5173 and drop in a photo. `npm run build` produces a stati
 
 ## Using it
 
-1. **Open photo.** To light something else, tap a dot or click anywhere on the photo.
+1. **Pick a sample photo**, or open your own. Other samples are in the **⋯** menu. To light something else, tap a dot or click anywhere on the photo.
 2. **Pick a setup** (Three-point, Rembrandt, Butterfly, Split, Rim) or add **Key**, **Fill** and **Back** one at a time. Drag the lights on the photo or in the diagram.
    - **Direction** and **Height** around the subject.
    - **Distance:** twice as far gives a quarter of the light.

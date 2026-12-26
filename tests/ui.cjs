@@ -29,8 +29,18 @@ const QUERY = '?ep=wasm&px=300000' + (process.env.MODEL_URL ? '&model=' + encode
   };
 
   await page.goto(BASE + QUERY);
+  const ready = (f) => page.waitForFunction((f) => window.relight.store.ui.image?.name === f && window.relight.store.ui.candidates.length > 0, f, { timeout: 90000 });
+  await page.getByRole('button', { name: 'Boat at sunset' }).click();
+  await ready('sunset.jpg');
+  check('A sample photo opens in one click, boat found', await page.evaluate(() => window.relight.store.ui.candidates[0].label === 'Boat'));
+  await page.locator('.menu summary').click();
+  await page.getByRole('button', { name: 'Sample photos' }).click();
+  await page.getByRole('button', { name: 'Basilica' }).click();
+  await ready('basilica.jpg');
+  const cam = (await doc()).camera;
+  check('Another sample opens from the menu, with its camera settings', cam.iso === 400 && cam.focalLength === 24);
   await page.locator('input[type=file]').first().setInputFiles(A + 'demo07.jpg');
-  await page.waitForFunction(() => window.relight.store.ui.candidates.length > 0, null, { timeout: 90000 });
+  await ready('demo07.jpg');
 
   await page.getByRole('button', { name: 'Three-point' }).click();
   check('Three-point adds key, fill and back', (await doc()).lights.map((l) => l.role).join() === 'key,fill,back');
