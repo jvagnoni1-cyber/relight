@@ -196,6 +196,10 @@ float nearness(vec2 uv, float lod) { return textureLod(uDepth, uv, lod).r; }
 float zOf(float n) { return 1.0 / mix(1.0 / uFar, 1.0 / uNear, n); }
 vec3 unproject(vec2 uv, float z) { return vec3((uv.x - 0.5) * uK * z, (uv.y - 0.5) * uAspect * uK * z, z); }
 vec2 project(vec3 q) { return vec2(q.x / (uK * q.z) + 0.5, q.y / (uAspect * uK * q.z) + 0.5); }
+
+// Every light points at the subject: full strength in the inner half of its beam, fading to nothing at the edge.
+// l: direction to the light, rel: the light's place relative to the subject, c: cosine of the beam's half angle.
+float beam(vec3 l, vec3 rel, float c) { return smoothstep(c, sqrt(0.5 + 0.5 * c), dot(l, normalize(rel))); }
 `;
 
 /**
@@ -340,7 +344,7 @@ uniform int uNumLights;
 uniform int uShadowSteps;
 uniform int uShadows;
 uniform vec4 uLRel[MAX_LIGHTS];  // xyz light position relative to the subject (m, camera space), w emitter radius (m)
-uniform vec4 uLCol[MAX_LIGHTS];  // rgb linear colour * power (illumination at 1 m)
+uniform vec4 uLCol[MAX_LIGHTS];  // rgb linear colour * power (illumination at 1 m), w cosine of the beam's half angle
 
 float lumLog(vec2 uv) { return log(luma(textureLod(uPhoto, uv, 0.0).rgb) + 0.02); }
 
@@ -400,8 +404,7 @@ void main() {
     float ang = atan(uLRel[i].w, D);                    // angular radius of the emitter
     float w = clamp(ang, 0.0, 0.6);
     float nl = clamp((dot(N, Ln) + w) / (1.0 + w), 0.0, 1.0);
-    // The fixture points at the subject: full strength within about 45 degrees, nothing behind it.
-    nl *= smoothstep(0.0, 0.7, dot(L, normalize(uLRel[i].xyz)));
+    nl *= beam(L, uLRel[i].xyz, uLCol[i].w);
     if (nl <= 0.0) continue;
     float ds = max(D / uScale, 0.25);
     vec3 e = uLCol[i].rgb / (ds * ds) * nl;            // inverse-square law
@@ -418,6 +421,14 @@ uniform sampler2D uNormal;
 uniform sampler2D uIllum;
 uniform sampler2D uLight;
 uniform float uAmbient;
+#define MAX_LIGHTS ${MAX_LIGHTS_GLSL}
+uniform float uShine;
+uniform float uDetail;
+uniform vec2 uSubject;
+uniform float uScale;
+uniform int uNumLights;
+uniform vec4 uLRel[MAX_LIGHTS];
+uniform vec4 uLCol[MAX_LIGHTS];
 uniform vec2 uWater;       // a point on open water, or negative
 uniform float uRecover;    // 0 = photo as is, 1 = fully even out the existing light
 uniform float uDeband;
@@ -471,6 +482,14 @@ vec3 deband(vec2 uv, vec3 c, float jitter) {
     acc += q * k; w += k;
   }
   acc /= w;
+  // Wide, even gradients: ever larger averages are more precise than 8 bits, as long as they agree with the pixel.
+  for (int l = 4; l <= 7; l++) {
+    vec2 o = exp2(float(l)) * 0.5 / uRes;
+    vec3 q = sqrt(0.25 * (textureLod(uPhoto, uv + o, float(l)).rgb + textureLod(uPhoto, uv - o, float(l)).rgb
+                        + textureLod(uPhoto, uv + vec2(o.x, -o.y), float(l)).rgb + textureLod(uPhoto, uv + vec2(-o.x, o.y), float(l)).rgb));
+    vec3 d = abs(q - acc);
+    acc = mix(acc, q, 1.0 - smoothstep(0.005, 0.011, max(max(d.r, d.g), d.b)));
+  }
   return acc * acc;
 }
 
@@ -516,6 +535,46 @@ float waterAt(vec2 uv, vec3 N) {
   return smoothstep(0.80, 0.93, dot(N, W)) * (1.0 - smoothstep(0.12, 0.25, off));
 }
 
+float lum1(vec2 uv, float lod) { return luma(textureLod(uPhoto, uv, lod).rgb); }
+
+// Mirror-like part of the light. Materials are not known, so gloss is judged from the photo: glossy things already
+// carry small highlights much brighter than their surroundings. Water glitters off its waves.
+vec3 reflections(vec2 uv, vec3 N, float water, vec3 E) {
+  if (uNumLights == 0 || (uShine <= 0.0 && water <= 0.0)) return vec3(0.0);
+  vec2 px = 1.0 / uRes;
+  float r = uRes.x * 0.006;
+  float mean = lum1(uv, 6.0), top = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float a = 0.785398 * float(i);
+    top = max(top, lum1(uv + vec2(cos(a), sin(a)) * r * px, 2.0));
+  }
+  float gloss = uShine * (0.2 + 0.8 * smoothstep(1.6, 4.0, (top + 0.01) / (mean + 0.03)));
+  vec2 g = vec2(log(lum1(uv + vec2(px.x, 0.0), 0.5) + 0.02) - log(lum1(uv - vec2(px.x, 0.0), 0.5) + 0.02),
+                log(lum1(uv + vec2(0.0, px.y), 0.5) + 0.02) - log(lum1(uv - vec2(0.0, px.y), 0.5) + 0.02)) * 0.5;
+  N = normalize(N - vec3(clamp(g * mix(uDetail * 0.5, 1.6, water), -0.5, 0.5), 0.0));
+  float power = mix(mix(18.0, 90.0, gloss), 45.0, water);
+  vec3 P = unproject(uv, zOf(nearness(uv, 0.0))), S = unproject(uSubject, zOf(nearness(uSubject, 2.0)));
+  vec3 V = normalize(vec3(-P.xy, P.z));                // toward the camera, in the normal's frame
+  float own = texelFetch(uLight, ivec2(gl_FragCoord.xy), 0).a;
+  float vis = own > 1e-4 ? clamp(luma(E) / own, 0.0, 1.0) : 0.0;
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < MAX_LIGHTS; i++) {
+    if (i >= uNumLights) break;
+    vec3 d = S + uLRel[i].xyz - P;
+    float D = max(length(d), 0.05);
+    vec3 L = d / D, Ln = vec3(L.x, L.y, -L.z);
+    float nl = dot(N, Ln);
+    if (nl <= 0.0) continue;
+    vec3 H = normalize(Ln + V);
+    float f = 0.04 + 0.96 * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+    float ds = max(D / uScale, 0.25);
+    // Bigger lights give bigger, dimmer reflections.
+    float p = power / (1.0 + power * 0.5 * pow(uLRel[i].w / D, 2.0));
+    acc += uLCol[i].rgb / (ds * ds) * nl * beam(L, uLRel[i].xyz, uLCol[i].w) * f * (p + 8.0) / 8.0 * pow(max(dot(N, H), 0.0), p);
+  }
+  return acc * vis * mix(gloss, 1.0, water);
+}
+
 void main() {
   vec2 uv = vUv;
   vec3 photo = textureLod(uPhoto, uv, 0.0).rgb;
@@ -523,14 +582,17 @@ void main() {
   if (uView == 2) { outColor = vec4(srgbDecode(N * vec3(0.5, -0.5, 0.5) + 0.5), 1.0); return; }
   vec3 base = surface(uv, photo);
   if (uView == 6) { outColor = vec4(base, 1.0); return; }
-  vec3 E = lightAt(uv) * (1.0 - 0.92 * waterAt(uv, N));
-  if (uView == 4) { outColor = vec4(E * 0.35, 1.0); return; }
+  vec3 E = lightAt(uv);
+  float water = waterAt(uv, N);
+  vec3 R = reflections(uv, N, water, E);
+  E *= 1.0 - 0.92 * water;
+  if (uView == 4) { outColor = vec4((E + R) * 0.35, 1.0); return; }
   vec3 scene = toneInv(uDeband > 0.5 ? deband(uv, photo, ign(gl_FragCoord.xy)) : photo, uCurve);
   // Windows, lamps and open sky send out light of their own; a studio light does not brighten them.
   vec3 pb = textureLod(uPhoto, uv, 3.0).rgb;
   float emit = smoothstep(0.80, 0.97, max(max(pb.r, pb.g), pb.b)) * smoothstep(0.55, 0.8, max(max(photo.r, photo.g), photo.b));
   emit = max(emit, (1.0 - smoothstep(0.004, 0.02, nearness(uv, 0.0))) * smoothstep(0.12, 0.35, luma(pb)));
-  outColor = vec4(max(scene * uAmbient + base * E * (1.0 - emit), 0.0), 1.0);
+  outColor = vec4(max(scene * uAmbient + (base * E + R) * (1.0 - emit), 0.0), 1.0);
 }`;
 
 /**

@@ -33,19 +33,23 @@ Open http://localhost:5173 and drop in a photo. `npm run build` produces a stati
 
 1. **Camera data** in the file (shutter, aperture, ISO, focal length) sets the dials to what the photo was really shot at.
 2. **Depth** is turned into real surface directions, so light wraps around a face or a car instead of only catching its outline.
-3. **Subject:** people, vehicles, boats, animals and so on are detected, then ranked by size, position and sharpness. The best one is lit and focused. The others appear as small dots you can tap.
+3. **Subject:** people, vehicles, boats, animals and so on are detected, then ranked by size, position and sharpness. If nothing is clear at first sight, the app looks again at close-ups, so small subjects such as a distant boat are found too. The best one is lit and focused. The others appear as small dots you can tap.
 4. **Scale:** the subject's likely real size sets the distances, so lights sit 1.5 m from a person but about 10 m from a boat.
-5. **Existing light** is estimated and partly evened out, so your lights can reach areas that were in shadow. Windows, lamps and sky are left alone. Water under a boat mirrors light away instead of glowing (for other photos, switch it on under *Fine-tuning*).
+5. **Existing light** is estimated and partly evened out, so your lights can reach areas that were in shadow. Windows, lamps and sky are left alone. Water under a boat reflects like water instead of glowing (for other photos, switch it on under *Fine-tuning*).
 6. **Pure black** areas hold no detail to light, so the app tells you when a photo or the spot you pick is one.
 
 ## Using it
 
 1. **Open photo.** To light something else, tap a dot or click anywhere on the photo.
 2. **Pick a setup** (Three-point, Rembrandt, Butterfly, Split, Rim) or add **Key**, **Fill** and **Back** one at a time. Drag the lights on the photo or in the diagram.
+   - **Direction** and **Height** around the subject.
    - **Distance:** twice as far gives a quarter of the light.
    - **Intensity**, in stops from the light's standard power.
    - **Softness:** the size of the light. Small ones cast hard shadow edges, big ones soft.
-   - **Temperature** in kelvin, and **Height**.
+   - **Beam:** how wide the light spreads. Narrow it to light only the subject, like a snoot or grid.
+   - **Temperature** in kelvin.
+
+   Click any number to type an exact value.
 
    With a key and a fill on, the panel shows the **lighting ratio**.
 3. **Light already in the photo:** turn it down so your own lights do the work.
@@ -62,7 +66,7 @@ On a phone the photo stays on top, with Lights and Camera as tabs below it.
 | Save / load a setup | The **⋯** menu. A setup is tied to its photo |
 | Export | Full-resolution PNG |
 
-**Fine-tuning** holds shadow recovery, how the photo was shot, shape and depth settings, and views of what the app sees (shape, depth, focus, your lights only).
+**Fine-tuning** holds shine (reflections on paint, metal and glass), shadow recovery, how the photo was shot, shape and depth settings, and views of what the app sees (shape, depth, focus, your lights only).
 
 ## Acceptance checks
 
@@ -95,4 +99,4 @@ ASSETS=/path/to/photos MODEL_URL=/models/your-model.onnx node tests/ui.cjs
 
 ## Known limitations
 
-PLAN.md explains these. In short: one photo can't fully separate a dark object from a dark area, so hard shadows already in the picture partly remain; pure black and blown-out areas hold nothing to recover; depth from one photo is approximate, so fine forms are smoother than in reality and very fine edges such as hair can be slightly off; shadows come only from what the camera sees; and every surface is treated as matt, so glass and metal react less realistically.
+PLAN.md explains these. In short: one photo can't fully separate a dark object from a dark area, so hard shadows already in the picture partly remain; pure black and blown-out areas hold nothing to recover; depth from one photo is approximate, so fine forms are smoother than in reality and very fine edges such as hair can be slightly off; shadows come only from what the camera sees; and materials are guessed, so glass and metal get highlights but no true mirror images.

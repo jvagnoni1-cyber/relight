@@ -73,7 +73,7 @@ export function chooseSubject(c: Candidate, fresh = false) {
   const next = {
     ...d,
     camera: { ...d.camera, nearDistance: near, farDistance: far, focusDistance: clampFocus(nearnessToMetres(n, near, far)) },
-    scene: { ...d.scene, subject: { u: round3(c.u), v: round3(c.v) }, lightScale: c.scale },
+    scene: { ...d.scene, subject: { u: round3(c.u), v: round3(c.v) }, lightScale: c.scale, shine: c.shine },
   };
   if (fresh) store.replaceDoc(next, true);
   else {
@@ -235,7 +235,7 @@ export function saveProject() {
 function applyProject(p: ProjectFile) {
   autoSubject = false;
   store.replaceDoc({
-    lights: p.lights.map((l) => ({ ...l })),
+    lights: p.lights.map((l) => ({ ...l, spread: l.spread ?? 180 })),
     camera: { ...defaultCamera(), ...p.camera },
     scene: { ...defaultScene(), ...p.scene },
   });

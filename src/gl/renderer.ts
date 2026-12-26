@@ -433,7 +433,7 @@ export class Renderer {
       drawTo(gl, set.light);
       set.keys.light = kLight;
     }
-    const kLit = `${kLight}|${JSON.stringify([sc.ambient, sc.recover, sc.water, sc.toneCurve, lightView, changed])}`;
+    const kLit = `${kLight}|${JSON.stringify([sc.ambient, sc.recover, sc.water, sc.shine, sc.toneCurve, lightView, changed])}`;
     if (set.keys.lit !== kLit) {
       geo(this.p.compose.use())
         .tex('uPhoto', set.photo.tex)
@@ -442,6 +442,13 @@ export class Renderer {
         .tex('uLight', set.light.tex)
         .f('uAmbient', sc.ambient)
         .f('uRecover', sc.recover)
+        .f('uShine', sc.shine)
+        .f('uDetail', sc.detail / Math.sqrt(px))
+        .f('uSubject', [sc.subject.u, sc.subject.v])
+        .f('uScale', sc.lightScale)
+        .i('uNumLights', lights.count)
+        .f('uLRel', lights.rel)
+        .f('uLCol', lights.col)
         .f('uWater', sc.water ? [sc.water.u, sc.water.v] : [-1, -1])
         .f('uDeband', changed ? 1 : 0)
         .i('uCurve', CURVE_CODES[sc.toneCurve])
@@ -611,7 +618,7 @@ export function packLights(all: Light[], scale = 1) {
   on.forEach((l, i) => {
     rel.set([...lightOffset(l), emitterRadius(l.softness)].map((v) => v * scale), i * 4);
     const c = kelvinLinear(l.kelvin);
-    col.set([c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, 0], i * 4);
+    col.set([c[0] * l.intensity, c[1] * l.intensity, c[2] * l.intensity, Math.cos((Math.max(5, Math.min(180, l.spread ?? 180)) * Math.PI) / 360)], i * 4);
   });
   return { count: on.length, rel, col, key: JSON.stringify([on.length, Array.from(rel), Array.from(col)]) };
 }

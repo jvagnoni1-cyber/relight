@@ -53,6 +53,33 @@ const QUERY = '?ep=wasm&px=300000' + (process.env.MODEL_URL ? '&model=' + encode
   await page.getByRole('button', { name: 'Reset Intensity' }).click();
   check('Reset returns a slider to its default', Math.abs((await key()).intensity - k0.intensity) < 0.01);
 
+  const type = async (label, v) => {
+    await page.getByRole('button', { name: new RegExp(`^${label}: `) }).click();
+    await page.keyboard.type(v);
+    await page.keyboard.press('Enter');
+  };
+  await type('Direction', '-62'); await type('Distance', '2,1'); await type('Intensity', '1.5'); await type('Temperature', '3200'); await type('Beam', '30'); await type('Softness', '60');
+  const t = await key(), scale = (await doc()).scene.lightScale;
+  check('Exact values can be typed', t.angle === -62 && Math.abs(t.distance * scale - 2.1) < 0.02 && Math.abs(Math.log2(t.intensity / k0.intensity) - 1.5) < 0.01 && t.kelvin === 3200 && t.spread === 30, JSON.stringify(t));
+  check('Typed softness is the real width', /^60 cm/.test(await page.getByRole('button', { name: /^Softness: / }).innerText()));
+  await type('Temperature', 'abc');
+  check('Nonsense is ignored', (await key()).kelvin === 3200);
+  await type('Height', '500');
+  check('Out-of-range values stop at the limit', (await key()).height === 80);
+  const lit = () => page.evaluate(() => {
+    const R = window.relight; R.store.setUI({ view: 'shading' }); R.renderer.renderNow();
+    const g = R.renderer.readCanvasPixels(); let n = 0;
+    for (let i = 0; i < g.data.length; i += 4) if (g.data[i + 1] > 20) n++;
+    R.store.setUI({ view: 'final' });
+    return (4 * n) / g.data.length;
+  });
+  await page.evaluate(() => { const s = window.relight.store; s.replaceDoc({ ...s.doc, lights: s.doc.lights.map((l) => ({ ...l, enabled: l.role === 'key', angle: -30, height: 20, spread: 180 })) }); });
+  const wide = await lit();
+  await type('Beam', '20');
+  const tight = await lit();
+  check('A narrow beam lights a smaller area', tight < wide * 0.7 && tight > 0, `${(wide * 100).toFixed(0)}% -> ${(tight * 100).toFixed(0)}%`);
+  await page.getByRole('button', { name: 'Three-point' }).click();
+
   await page.getByRole('switch', { name: 'Key light on' }).evaluate((e) => e.click());
   check('A light can be switched off', (await key()).enabled === false);
   await page.keyboard.press('Control+z');
@@ -83,12 +110,12 @@ const QUERY = '?ep=wasm&px=300000' + (process.env.MODEL_URL ? '&model=' + encode
   const back = await doc();
   check('Save and load round trip', JSON.stringify([back.lights, back.camera, back.scene]) === JSON.stringify([saved.lights, saved.camera, saved.scene]));
   const old = JSON.parse(fs.readFileSync(file, 'utf8'));
-  old.version = 2; old.camera.shotShutterIndex = 6; delete old.scene.lightScale; delete old.scene.recover;
+  old.version = 2; old.camera.shotShutterIndex = 6; delete old.scene.lightScale; delete old.scene.recover; old.lights.forEach((l) => delete l.spread);
   fs.writeFileSync(file, JSON.stringify(old));
   await page.getByRole('button', { name: 'Clear' }).click();
   await load(file);
   const v2 = await doc();
-  check('Setups from the previous version still load', v2.camera.shotShutterIndex === 18 && v2.scene.lightScale > 0 && v2.scene.recover >= 0);
+  check('Setups from the previous version still load', v2.camera.shotShutterIndex === 18 && v2.scene.lightScale > 0 && v2.scene.recover >= 0 && v2.lights.every((l) => l.spread === 180));
   fs.unlinkSync(file);
 
   // Small laptop: every main control on screen without scrolling

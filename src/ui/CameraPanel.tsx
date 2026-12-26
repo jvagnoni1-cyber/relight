@@ -98,6 +98,8 @@ export function AdvancedPanel() {
       <Switch label="High ISO adds noise" checked={c.grain} onChange={(v) => cam({ grain: v }, 'grain')} />
       <Switch label="Water mirrors light away" title="For a photo with a sea or lake. The surface just below the subject is taken as water." checked={!!s.water}
         onChange={(v) => sc({ water: v ? { u: s.subject.u, v: Math.min(0.98, s.subject.v + 0.05) } : null }, 'water')} />
+      <Slider label="Shine" value={s.shine} min={0} max={1} step={0.01} def={0.15} format={(v) => `${Math.round(v * 100)}%`}
+        note="Reflections on glossy things such as paint, metal and glass." onChange={(v) => sc({ shine: v }, 'shine')} />
       <Slider label="Shadow recovery" value={s.recover} min={0} max={1} step={0.01} def={0.35} format={(v) => `${Math.round(v * 100)}%`}
         note="How much your lights can bring out of areas that were dark." onChange={(v) => sc({ recover: v }, 'recover')} />
 

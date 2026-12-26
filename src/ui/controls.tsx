@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { store } from '../state/store';
 import { Icon, type IconName } from './icons';
 
@@ -26,6 +26,43 @@ export interface SliderProps {
   /** CSS background for the track, when the track itself means something (e.g. warm to cool). */
   track?: string;
   ends?: [string, string];
+  /** Lets the value be typed: click the number. `value` is what the person sees, which may differ from the slider's own scale. */
+  exact?: { value: number; unit: string; set: (v: number) => void };
+}
+
+function Value({ id, text, label, exact }: { id: string; text: string; label: string; exact?: SliderProps['exact'] }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (!exact) return <output htmlFor={id}>{text}</output>;
+  if (draft === null)
+    return (
+      <button className="value" title="Click to type a value" aria-label={`${label}: ${text}. Type a value`} onClick={() => setDraft(String(+exact.value.toFixed(2)))}>
+        {text}
+      </button>
+    );
+  const done = (keep: boolean) => {
+    const v = parseFloat(draft.replace(',', '.').replace('−', '-'));
+    if (keep && Number.isFinite(v)) {
+      exact.set(v);
+      store.commit();
+    }
+    setDraft(null);
+  };
+  return (
+    <span className="typing">
+      <input
+        autoFocus inputMode="text" value={draft} aria-label={`${label} in ${exact.unit}`}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => done(true)}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') done(true);
+          if (e.key === 'Escape') done(false);
+        }}
+      />
+      {exact.unit}
+    </span>
+  );
 }
 
 export function Slider(p: SliderProps) {
@@ -43,7 +80,7 @@ export function Slider(p: SliderProps) {
             <Icon name="reset" />
           </button>
         )}
-        <output htmlFor={id}>{text}</output>
+        <Value id={id} text={text} label={p.label} exact={p.exact} />
       </div>
       <input
         id={id}

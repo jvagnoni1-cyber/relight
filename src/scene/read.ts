@@ -15,16 +15,17 @@ interface Kind {
   size: number;
   along: 'w' | 'h';
   scale: number;
+  shine: number; // how glossy this kind of thing usually is
 }
-const k = (label: string, weight: number, size: number, along: 'w' | 'h', scale = 1): Kind => ({ label, weight, size, along, scale });
+const k = (label: string, weight: number, size: number, along: 'w' | 'h', scale = 1, shine = 0.15): Kind => ({ label, weight, size, along, scale, shine });
 const KINDS: Record<string, Kind> = {
   person: k('Person', 1, 1.7, 'h'),
-  car: k('Car', 0.95, 1.5, 'h'),
-  motorcycle: k('Motorbike', 0.9, 1.2, 'h'),
+  car: k('Car', 0.95, 1.5, 'h', 1, 0.6),
+  motorcycle: k('Motorbike', 0.9, 1.2, 'h', 1, 0.6),
   bicycle: k('Bicycle', 0.8, 1.1, 'h'),
-  bus: k('Bus', 0.8, 3, 'h', 2),
-  truck: k('Truck', 0.8, 3, 'h', 2),
-  train: k('Train', 0.8, 4, 'h', 3),
+  bus: k('Bus', 0.8, 3, 'h', 2, 0.5),
+  truck: k('Truck', 0.8, 3, 'h', 2, 0.5),
+  train: k('Train', 0.8, 4, 'h', 3, 0.5),
   boat: k('Boat', 0.9, 12, 'w', 7),
   airplane: k('Plane', 0.9, 30, 'w', 10),
   dog: k('Dog', 0.95, 0.6, 'h'),
@@ -34,9 +35,9 @@ const KINDS: Record<string, Kind> = {
   cow: k('Animal', 0.6, 1.5, 'h'),
   sheep: k('Animal', 0.6, 1, 'h'),
   'potted plant': k('Plant', 0.35, 0.6, 'h'),
-  vase: k('Vase', 0.5, 0.3, 'h', 0.5),
-  bottle: k('Bottle', 0.45, 0.28, 'h', 0.5),
-  cup: k('Cup', 0.45, 0.1, 'h', 0.5),
+  vase: k('Vase', 0.5, 0.3, 'h', 0.5, 0.6),
+  bottle: k('Bottle', 0.45, 0.28, 'h', 0.5, 0.8),
+  cup: k('Cup', 0.45, 0.1, 'h', 0.5, 0.6),
   cake: k('Food', 0.5, 0.15, 'h', 0.5),
   bowl: k('Food', 0.45, 0.1, 'h', 0.5),
   pizza: k('Food', 0.5, 0.3, 'w', 0.5),
@@ -89,9 +90,9 @@ export function readCandidates(g: Grid, found: Detection[]): Candidate[] {
     const centre = 1 - 0.45 * Math.min(1, Math.hypot(d.x + d.w / 2 - 0.5, (d.y + d.h / 2 - 0.5) * 0.8) * 1.6);
     const silhouette = lum < 0.012 ? 0.6 : 1;
     // A person cut off at the waist or sitting is shorter than a standing one.
-    const size = d.name === 'person' && (d.h * g.rows) / (d.w * g.cols) < 2 ? 1.2 : kind.size;
+    const size = d.size ?? (d.name === 'person' && (d.h * g.rows) / (d.w * g.cols) < 2 ? 1.2 : kind.size);
     list.push({
-      label: kind.label, u, v, box: { x: d.x, y: d.y, w: d.w, h: d.h }, size, along: kind.along, scale: kind.scale,
+      label: kind.label, u, v, box: { x: d.x, y: d.y, w: d.w, h: d.h }, size, along: kind.along, scale: d.size ? Math.max(1.5, d.size * 0.6) : kind.scale, shine: kind.shine,
       score: kind.weight * d.score * (0.12 + 0.88 * focus) * Math.min(1, 0.35 + area * 1.6) * centre * silhouette,
     });
   }
@@ -111,7 +112,7 @@ export function readCandidates(g: Grid, found: Detection[]): Candidate[] {
       const score = (s / 25) * c * (1 - Math.min(1, clip / 5)) * (0.4 + 0.6 * Math.min(1, lum / 25 / 0.05)) * (0.7 + 0.3 * cell(i, j, 2));
       if (score > best.s) best = { s: score, u, v };
     }
-  list.push({ label: 'Detail', u: best.u, v: best.v, box: { x: best.u - 0.15, y: best.v - 0.18, w: 0.3, h: 0.36 }, size: 4, along: 'h', scale: 2.5, score: Math.min(best.s, 1) * 0.2 });
+  list.push({ label: 'Detail', u: best.u, v: best.v, box: { x: best.u - 0.15, y: best.v - 0.18, w: 0.3, h: 0.36 }, size: 4, along: 'h', scale: 2.5, shine: 0.15, score: Math.min(best.s, 1) * 0.2 });
 
   list.sort((a, b) => b.score - a.score);
   // Keep the strongest few that are clearly different places.

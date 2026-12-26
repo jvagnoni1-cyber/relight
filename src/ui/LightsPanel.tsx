@@ -2,11 +2,12 @@ import { useRef } from 'react';
 import { PRESETS, store, useStore } from '../state/store';
 import { MAX_LIGHTS, type Light } from '../state/types';
 import { kelvinSwatch } from '../util/color';
-import { logScale, Slider, Switch } from './controls';
+import { Slider, Switch } from './controls';
+import { emitterRadius } from '../gl/renderer';
 import { Icon } from './icons';
 import { addLight, applySetup, atSubject, clearLights, deleteLight, ROLES, SETUPS, wrap } from './setups';
 
-const intensityScale = logScale(0.1, 20);
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const MAX_D = 4; // set-metres shown on the diagram
 const W = 288;
 const H = 176;
@@ -17,6 +18,13 @@ const R = 66; // px at MAX_D
 const rOf = (d: number) => R * Math.sqrt(Math.min(d, MAX_D) / MAX_D);
 const dOf = (r: number) => MAX_D * (r / R) ** 2;
 export const metres = (d: number) => (d < 10 ? d.toFixed(1) : d.toFixed(0)) + ' m';
+
+/** The beam as seen from above, reaching a little past the subject. */
+function cone(x: number, y: number, spread: number) {
+  const dir = Math.atan2(CY - y, CX - x), half = (spread * Math.PI) / 360, r = Math.hypot(CX - x, CY - y) + 26;
+  const at = (a: number) => `${(x + Math.cos(a) * r).toFixed(1)} ${(y + Math.sin(a) * r).toFixed(1)}`;
+  return `M${x} ${y} L${at(dir - half)} A${r} ${r} 0 0 1 ${at(dir + half)} Z`;
+}
 
 /** Lighting diagram from above: subject in the middle, camera at the bottom. Drag lights to place them. */
 function Diagram({ lights, selectedId, scale }: { lights: Light[]; selectedId: string | null; scale: number }) {
@@ -60,6 +68,7 @@ function Diagram({ lights, selectedId, scale }: { lights: Light[]; selectedId: s
         const right = x >= CX;
         return (
           <g key={l.id} className={'plan-light' + (l.id === selectedId ? ' sel' : '') + (l.enabled ? '' : ' off')}>
+            {l.id === selectedId && l.spread < 150 && <path className="cone" d={cone(x, y, l.spread)} />}
             <line x1={x} y1={y} x2={CX} y2={CY} style={{ stroke: kelvinSwatch(l.kelvin) }} />
             <g
               transform={`translate(${x},${y})`}
@@ -90,6 +99,8 @@ function Diagram({ lights, selectedId, scale }: { lights: Light[]; selectedId: s
   );
 }
 
+const ROLE_HINT: Partial<Record<Light['role'], string>> = { key: 'main light', fill: 'softens shadows', back: 'lights the edges' };
+
 const stops = (v: number) => (Math.abs(v) < 0.05 ? 'the same' : `${Math.abs(v).toFixed(1)} stops`);
 
 export function LightsPanel() {
@@ -99,6 +110,8 @@ export function LightsPanel() {
   const extras = doc.lights.filter((l) => l.role === 'extra');
   const upd = (patch: Partial<Light>, key: string) => sel && store.updateLight(sel.id, patch, `${sel.id}:${key}`);
   const def = sel && PRESETS[sel.role];
+  const power = sel && def ? Math.log2(Math.max(sel.intensity, 0.01) / def.intensity) : 0;
+  const size = (soft: number) => { const cm = emitterRadius(soft) * 200 * scale; return cm < 100 ? `${Math.round(cm)} cm` : `${(cm / 100).toFixed(1)} m`; };
   const key = doc.lights.find((l) => l.enabled && l.role === 'key');
   const fill = doc.lights.find((l) => l.enabled && l.role === 'fill');
   const ratio = key && fill ? (atSubject(key) + atSubject(fill)) / atSubject(fill) : null;
@@ -140,38 +153,57 @@ export function LightsPanel() {
       {sel && def ? (
         <div className="editor" role="tabpanel" aria-label={sel.name}>
           <div className="editor-head">
-            <p><b>{sel.name}</b> {describeAngle(sel.angle)}</p>
+            <p><b>{sel.name}</b> {role ? ROLE_HINT[sel.role] : ''}</p>
             {sel.role === 'extra' && <button className="iconly quiet" aria-label={`Delete ${sel.name}`} title="Delete" onClick={() => deleteLight(sel.id)}><Icon name="trash" /></button>}
             <Switch hideLabel label={`${sel.name} light on`} checked={sel.enabled} onChange={(v) => store.updateLight(sel.id, { enabled: v })} />
           </div>
           <Slider
+            label="Direction" value={sel.angle} min={-180} max={180} step={1} def={def.angle}
+            format={(v) => (Math.abs(v) < 0.5 ? '0° front' : `${Math.abs(Math.round(v))}° ${Math.abs(v) > 179 ? 'behind' : v < 0 ? 'left' : 'right'}`)}
+            exact={{ value: sel.angle, unit: '°', set: (v) => upd({ angle: Math.round(wrap(v)) }, 'a') }}
+            title="Around the subject: 0° is next to the camera, 90° is from the side, 180° is behind. Minus is left."
+            onChange={(v) => upd({ angle: v }, 'a')}
+          />
+          <Slider
+            label="Height" value={sel.height} min={-30} max={80} step={1} def={def.height}
+            format={(v) => (Math.abs(v) < 0.5 ? 'Eye level' : `${Math.abs(Math.round(v))}° ${v > 0 ? 'above' : 'below'}`)}
+            exact={{ value: sel.height, unit: '°', set: (v) => upd({ height: clamp(v, -30, 80) }, 'h') }}
+            onChange={(v) => upd({ height: v }, 'h')}
+          />
+          <Slider
             label="Distance" value={sel.distance} min={0.3} max={MAX_D} step={0.05} def={def.distance}
             format={(v) => metres(v * scale)}
+            exact={{ value: sel.distance * scale, unit: 'm', set: (v) => upd({ distance: clamp(v / scale, 0.3, MAX_D) }, 'dist') }}
             title="Twice as far = a quarter of the light. Close lights also fade faster across the scene."
             onChange={(v) => upd({ distance: v }, 'dist')}
           />
           <Slider
-            label="Intensity" value={intensityScale.to(Math.max(sel.intensity, 0.1))} min={0} max={1} step={0.001} def={intensityScale.to(def.intensity)}
-            format={() => { const s = Math.log2(sel.intensity / def.intensity); return Math.abs(s) < 0.05 ? 'Standard' : `${s > 0 ? '+' : '−'}${Math.abs(s).toFixed(1)} stops`; }}
+            label="Intensity" value={power} min={-4} max={3} step={0.1} def={0}
+            format={(v) => (Math.abs(v) < 0.05 ? 'Standard' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)} stops`)}
+            exact={{ value: power, unit: 'stops', set: (v) => upd({ intensity: def.intensity * 2 ** clamp(v, -4, 3) }, 'int') }}
             title="Power of the light. One stop up is twice as bright."
-            onChange={(t) => upd({ intensity: +intensityScale.from(t).toFixed(3) }, 'int')}
+            onChange={(v) => upd({ intensity: def.intensity * 2 ** v }, 'int')}
           />
           <Slider
             label="Softness" value={sel.softness} min={0} max={1} step={0.01} def={def.softness}
-            format={(v) => (v < 0.15 ? 'Bare bulb' : v < 0.4 ? 'Hard' : v < 0.7 ? 'Medium' : 'Soft')}
-            title="Size of the light. Small lights cast hard-edged shadows, big ones wrap around the subject."
+            format={(v) => `${size(v)} ${v < 0.15 ? 'bare bulb' : v < 0.4 ? 'hard' : v < 0.7 ? 'medium' : 'soft'}`}
+            exact={{ value: emitterRadius(sel.softness) * 200 * scale, unit: 'cm wide', set: (v) => upd({ softness: Math.sqrt(clamp((v / 200 / scale - 0.02) / 0.6, 0, 1)) }, 'soft') }}
+            title="Width of the light. Small lights cast hard-edged shadows, big ones wrap around the subject."
             onChange={(v) => upd({ softness: v }, 'soft')}
+          />
+          <Slider
+            label="Beam" value={sel.spread} min={10} max={180} step={1} def={def.spread}
+            format={(v) => `${Math.round(v)}° ${v < 45 ? 'spot' : v < 110 ? 'narrow' : 'wide'}`}
+            exact={{ value: sel.spread, unit: '°', set: (v) => upd({ spread: clamp(v, 10, 180) }, 'beam') }}
+            title="How wide the light spreads. Narrow it, like a snoot or grid, to light only the subject and keep the rest dark."
+            onChange={(v) => upd({ spread: v }, 'beam')}
           />
           <Slider
             label="Temperature" value={sel.kelvin} min={2000} max={10000} step={50} def={def.kelvin}
             format={(v) => `${Math.round(v)} K ${v < 4500 ? 'warm' : v < 6500 ? 'daylight' : 'cool'}`}
+            exact={{ value: sel.kelvin, unit: 'K', set: (v) => upd({ kelvin: clamp(v, 2000, 10000) }, 'k') }}
             track="linear-gradient(90deg, #ff8a12, #ffc58f 25%, #ffeede 45%, #f3f2ff 58%, #cfdaff 100%)"
             onChange={(v) => upd({ kelvin: v }, 'k')}
-          />
-          <Slider
-            label="Height" value={sel.height} min={-30} max={80} step={1} def={def.height}
-            format={(v) => (Math.abs(v) < 5 ? 'Eye level' : `${Math.abs(Math.round(v))}° ${v > 0 ? 'above' : 'below'}`)}
-            onChange={(v) => upd({ height: v }, 'h')}
           />
         </div>
       ) : (
@@ -190,6 +222,7 @@ export function LightsPanel() {
         <Slider
           label="Light already in the photo" value={doc.scene.ambient} min={0} max={1.5} step={0.01} def={1}
           format={(v) => (v < 0.005 ? 'Off' : `${Math.round(v * 100)}%`)}
+          exact={{ value: doc.scene.ambient * 100, unit: '%', set: (v) => store.updateScene({ ambient: clamp(v / 100, 0, 1.5) }, 'scene:ambient') }}
           title="Turn this down so your own lights do the work"
           onChange={(v) => store.updateScene({ ambient: v }, 'scene:ambient')}
         />

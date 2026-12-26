@@ -98,7 +98,7 @@ const HELPERS = () => {
     R.store.setUI({ view: 'final' });
     const base = T.grab();
     const runSide = (angle) => {
-      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle, height: 0, distance: 1.5, intensity: 1, softness: 0, kelvin: 6500 }] }, true);
+      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle, height: 0, distance: 1.5, intensity: 1, softness: 0, kelvin: 6500, spread: 180 }] }, true);
       const g = T.grab();
       let lf = 0, ln = 0, rf = 0, rn = 0;
       for (let i = 0; i < g.data.length; i += 4) {
@@ -121,7 +121,7 @@ const HELPERS = () => {
     const res = {};
     for (const curve of ['linear', 'filmic']) {
       T.reset({ camera: { grain: false, dof: false }, scene: { toneCurve: curve, shadows: true } });
-      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle: -45, height: 35, distance: 1.5, intensity: 1.5, softness: 0.4, kelvin: 4000 }] }, true);
+      R.store.replaceDoc({ ...R.store.doc, lights: [{ id: 'a', name: 'a', role: 'key', enabled: true, angle: -45, height: 35, distance: 1.5, intensity: 1.5, softness: 0.4, kelvin: 4000, spread: 180 }] }, true);
       const g0 = T.grab();
       T.cam({ shutterStops: 1 });
       const g1 = T.grab();

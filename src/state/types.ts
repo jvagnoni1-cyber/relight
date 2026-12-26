@@ -18,6 +18,7 @@ export interface Light {
   intensity: number; // power; illumination at the subject = intensity / distance²
   softness: number; // 0 = bare bulb, 1 = large softbox
   kelvin: number;
+  spread: number; // beam angle in degrees: 180 = open light, 20 = tight spot
 }
 
 export interface Camera {
@@ -45,6 +46,7 @@ export interface SceneSettings {
   shadows: boolean;
   shadowThickness: number; // how deep objects are assumed to be, as a fraction of subject distance
   water: { u: number; v: number } | null; // a point on open water, which mirrors light away instead of catching it
+  shine: number; // strength of reflections on glossy surfaces, 0..1
   relief: number; // shape strength: 1 = as measured from depth
   normalSmoothing: number;
   detail: number; // fine surface detail from the photo's texture
@@ -72,7 +74,8 @@ export interface Candidate {
   box: { x: number; y: number; w: number; h: number }; // 0..1
   size: number; // assumed real size (m) of the box's `along` side
   along: 'w' | 'h';
-  scale: number; // lighting set size that suits it
+  scale: number;
+  shine: number; // lighting set size that suits it
   score: number;
 }
 
